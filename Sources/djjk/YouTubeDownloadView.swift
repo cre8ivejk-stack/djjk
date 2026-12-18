@@ -22,13 +22,13 @@ struct YouTubeDownloadView: View {
                 }
                 .djField()
                 Button(isAddress ? "받기" : "찾기", action: submit)
-                    .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.a, minWidth: 54))
+                    .buttonStyle(DJButtonStyle(isOn: true, tint: Theme.text, minWidth: 54))
                     .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty || downloader.tools == nil)
             }
 
             HStack(spacing: 6) {
-                Text("받은 곡 폴더").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.sub)
-                Text(downloader.folderURL.path(percentEncoded: false))
+                Text("받은 곡 폴더").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.sub)
+                Text(Self.shortPath(downloader.folderURL))
                     .font(.system(size: 11)).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.middle)
                     .help(downloader.folderURL.path(percentEncoded: false))
@@ -50,13 +50,7 @@ struct YouTubeDownloadView: View {
             }
 
             if downloader.tools == nil {
-                HStack {
-                    Text("유튜브 받기 도구(yt-dlp·ffmpeg)가 아직 없어요. '터미널' 앱을 열어 brew install yt-dlp ffmpeg 를 붙여 넣고 Enter 를 누른 뒤, 끝나면 [다시 확인]을 눌러 주세요. (brew 가 없다는 글이 나오면 홈브루를 먼저 설치해야 해요)")
-                        .fixedSize(horizontal: false, vertical: true)
-                        .foregroundStyle(Theme.warn)
-                    Button("다시 확인") { downloader.refreshTools() }.buttonStyle(DJButtonStyle(small: true))
-                }
-                .font(.system(size: 11))
+                ToolsSetupGuide(downloader: downloader)
             }
 
             List {
@@ -71,20 +65,30 @@ struct YouTubeDownloadView: View {
             }
             .djListWell()
             .overlay {
-                if downloader.jobs.isEmpty && downloader.searchState == .idle {
-                    Text("검색어를 넣고 [찾기]를 누르면 결과가 여기 떠요. 마음에 드는 곡의 [받기]를 누르세요.\n받은 곡은 '내 음악' 탭 곡 목록에 바로 들어가고, 여기서 [덱 A]·[덱 B]로 바로 올릴 수도 있어요.")
+                if downloader.jobs.isEmpty && downloader.searchState == .idle && downloader.tools != nil {
+                    Text("검색어를 넣고 [찾기]를 누르면 결과가 여기 떠요. 마음에 드는 곡의 [받기]를 누르세요.\n다 받으면 그 줄에서 [덱 A]·[덱 B]로 바로 올릴 수 있고, '내 음악' 탭에도 '새로' 표시와 함께 들어가요.")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(Theme.sub)
                 }
             }
 
             Text("개인 연습용으로만 쓰세요. 받은 곡을 공연·배포에 쓰지 말고, 오래 쓸 곡은 정식으로 구매해 주세요. 유튜브 로그인 정보는 쓰지 않아요.")
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.sub)
         }
     }
 
     private var isAddress: Bool { YouTubeDownloader.isAddress(input) }
+
+    /// 집 폴더는 ~ 로 줄여 보인다("~/Music/djjk 받은 곡")
+    static func shortPath(_ url: URL) -> String {
+        let p = url.path(percentEncoded: false)
+        let home = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
+        let h = home.hasSuffix("/") ? String(home.dropLast()) : home
+        if p == h { return "~" }
+        if p.hasPrefix(h + "/") { return "~" + p.dropFirst(h.count) }
+        return p
+    }
 
     /// 주소면 바로 받고, 검색어면 결과 목록을 띄운다(검색어는 칸에 남겨 둠)
     private func submit() {
@@ -127,12 +131,12 @@ struct YouTubeDownloadView: View {
                     Text("결과가 없어요. 다른 검색어로 찾아 보세요.").font(.system(size: 11)).foregroundStyle(Theme.sub)
                 }
                 ForEach(results) { r in
-                    SearchResultRow(result: r, downloader: downloader)
+                    SearchResultRow(result: r, downloader: downloader, library: library, mixer: mixer)
                 }
             } header: {
                 HStack {
                     Text("'\(q)' 검색 결과 \(results.count)개 — 받을 곡의 [받기]를 누르세요")
-                        .font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.sub)
+                        .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.sub)
                     Spacer()
                     Button("결과 닫기") { downloader.cancelSearch() }
                         .buttonStyle(DJButtonStyle(small: true))
@@ -160,6 +164,8 @@ struct YouTubeDownloadView: View {
 private struct SearchResultRow: View {
     let result: YouTubeDownloader.SearchResult
     let downloader: YouTubeDownloader
+    let library: Library
+    let mixer: Mixer
 
     var body: some View {
         HStack(spacing: 8) {
@@ -191,11 +197,23 @@ private struct SearchResultRow: View {
     @ViewBuilder
     private var action: some View {
         if let job = downloader.job(forVideo: result.id) {
-            Text(job.state == .done ? "받았어요" : "받는 중…")
-                .font(.system(size: 11, weight: .semibold)).foregroundStyle(job.state == .done ? Theme.ok : Theme.sub)
+            if job.state == .done, let url = job.fileURL {
+                // 다 받으면 이 줄에서 바로 덱에 올린다(아래 '받기' 칸까지 내려가지 않게)
+                HStack(spacing: 4) {
+                    Text("받았어요").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ok)
+                    Button("덱 A") { loadDownloaded(url, title: job.title, into: mixer.deckA, library: library) }
+                        .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.a, small: true, minWidth: 48))
+                    Button("덱 B") { loadDownloaded(url, title: job.title, into: mixer.deckB, library: library) }
+                        .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.b, small: true, minWidth: 48))
+                }
+            } else if job.isRunning {
+                Text("받는 중…").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.sub)
+            } else {
+                Text("받았어요").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ok)
+            }
         } else {
             Button("받기") { downloader.start(result) }
-                .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.a, small: true, minWidth: 48))
+                .buttonStyle(DJButtonStyle(isOn: true, tint: Theme.text, small: true, minWidth: 48))
                 .disabled(downloader.tools == nil)
         }
     }
@@ -227,9 +245,9 @@ private struct JobRow: View {
                 Button("취소") { downloader.cancel(job.id) }.buttonStyle(DJButtonStyle(small: true))
             } else if job.state == .done, let url = job.fileURL {
                 HStack(spacing: 4) {
-                    Button("덱 A") { load(url, into: mixer.deckA) }
+                    Button("덱 A") { loadDownloaded(url, title: job.title, into: mixer.deckA, library: library) }
                         .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.a, small: true, minWidth: 48))
-                    Button("덱 B") { load(url, into: mixer.deckB) }
+                    Button("덱 B") { loadDownloaded(url, title: job.title, into: mixer.deckB, library: library) }
                         .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.b, small: true, minWidth: 48))
                 }
             }
@@ -245,7 +263,7 @@ private struct JobRow: View {
                 .font(.system(size: 11)).foregroundStyle(Theme.sub)
         case .downloading(let v):
             HStack(spacing: 6) {
-                ProgressView(value: v).tint(DeckColor.a).frame(width: 160)
+                ProgressView(value: v).tint(Theme.ok).frame(width: 160)
                 Text("받는 중 \(Int((v * 100).rounded()))%").font(Theme.mono(11))
             }
             .font(.system(size: 11)).foregroundStyle(Theme.sub)
@@ -253,7 +271,7 @@ private struct JobRow: View {
             HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("소리 파일로 바꾸고 곡 정보 넣는 중…") }
                 .font(.system(size: 11)).foregroundStyle(Theme.sub)
         case .done:
-            Text("다 받았어요 · 곡 목록에 들어갔어요").font(.system(size: 11)).foregroundStyle(Theme.ok)
+            Text("다 받았어요 · '내 음악' 탭에 들어갔어요").font(.system(size: 11)).foregroundStyle(Theme.ok)
         case .failed(let msg):
             Text("못 받았어요: \(YouTubeDownloader.headline(of: msg))").font(.system(size: 11)).foregroundStyle(Theme.danger).lineLimit(2).help(msg)
         case .cancelled:
@@ -261,10 +279,76 @@ private struct JobRow: View {
         }
     }
 
-    private func load(_ url: URL, into deck: Deck) {
-        let track = library.tracks.first { $0.url.standardizedFileURL == url.standardizedFileURL }
-        let key = track?.url ?? url
-        deck.load(url: key, title: track?.title ?? job.title ?? url.deletingPathExtension().lastPathComponent,
-                  artist: track?.artist ?? "", knownBeatGrid: library.knownGrid(for: key))
+}
+
+/// 받은 곡을 덱에 올린다(곡 목록에 이미 들어갔으면 그 제목·아티스트·BPM 을 쓴다)
+@MainActor
+private func loadDownloaded(_ url: URL, title: String?, into deck: Deck, library: Library) {
+    let track = library.tracks.first { $0.url.standardizedFileURL == url.standardizedFileURL }
+    let key = track?.url ?? url
+    deck.load(url: key, title: track?.title ?? title ?? url.deletingPathExtension().lastPathComponent,
+              artist: track?.artist ?? "", knownBeatGrid: library.knownGrid(for: key))
+}
+
+/// 받기 도구(yt-dlp·ffmpeg)가 없을 때: 터미널 열기 → [명령 복사] 붙여 넣기 → [다시 확인] 3단계
+private struct ToolsSetupGuide: View {
+    let downloader: YouTubeDownloader
+    @State private var copied: String?
+
+    static let installCommand = "brew install yt-dlp ffmpeg"
+    /// 홈브루 공식 설치 명령(https://brew.sh)
+    static let brewCommand = #"/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)""#
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("유튜브에서 곡을 받으려면 받기 도구(yt-dlp·ffmpeg)를 한 번 설치해야 해요. 3단계면 돼요.")
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.warn)
+            HStack(spacing: 6) {
+                step("1", "'터미널' 앱을 열어요")
+                Button("터미널 열기") { openTerminal() }.buttonStyle(DJButtonStyle(small: true))
+            }
+            HStack(spacing: 6) {
+                step("2", "명령을 복사해 터미널에 붙여 넣고(⌘V) Enter 를 눌러요. 몇 분 걸려요")
+                Button(copied == Self.installCommand ? "복사했어요" : "명령 복사") { copy(Self.installCommand) }
+                    .buttonStyle(DJButtonStyle(isOn: true, tint: Theme.text, small: true))
+                    .help(Self.installCommand)
+            }
+            HStack(spacing: 6) {
+                step("3", "설치가 끝나면 눌러요")
+                Button("다시 확인") { downloader.refreshTools() }.buttonStyle(DJButtonStyle(small: true))
+            }
+            HStack(spacing: 6) {
+                Text("터미널에 'command not found: brew'가 나오면 홈브루(맥용 설치 도구)를 먼저 설치해요. 이 명령을 붙여 넣고 안내대로 맥 암호를 넣은 뒤 2단계를 다시 해요.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(copied == Self.brewCommand ? "복사했어요" : "홈브루 설치 명령 복사") { copy(Self.brewCommand) }
+                    .buttonStyle(DJButtonStyle(small: true))
+                    .help(Self.brewCommand)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.warn.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.warn.opacity(0.35)))
+    }
+
+    private func step(_ n: String, _ text: String) -> some View {
+        HStack(spacing: 6) {
+            Text(n).font(Theme.mono(11, .bold)).foregroundStyle(Theme.background)
+                .frame(width: 18, height: 18).background(Circle().fill(Theme.warn))
+            Text(text).font(.system(size: 12)).foregroundStyle(Theme.text)
+        }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copied = text
+    }
+
+    private func openTerminal() {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        }
     }
 }

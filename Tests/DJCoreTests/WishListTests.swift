@@ -66,4 +66,58 @@ struct WishListTests {
         #expect(w.items.count == 1)
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
     }
+
+    /// 메모에서 찾은 결과로 받은 곡은 다 받으면 저절로 '구했어요'
+    @Test func downloadFromWishMarksFound() throws {
+        let w = WishList(fileURL: fileURL)
+        let a = try #require(w.add(title: "Fade", artist: "Alan Walker"))
+        let b = try #require(w.add(title: "Strobe"))
+        w.link(videoID: "vid1", to: a.id)
+
+        #expect(w.downloadFinished(videoID: "other") == nil)    // 잇지 않은 영상은 그대로
+        #expect(w.items.allSatisfy { !$0.found })
+        #expect(w.downloadFinished(videoID: "vid1")?.id == a.id)
+        #expect(w.items.first { $0.id == a.id }?.found == true)
+        #expect(w.items.first { $0.id == b.id }?.found == false)
+        #expect(w.downloadFinished(videoID: "vid1") == nil)     // 한 번만
+
+        // 저장도 된다
+        let w2 = WishList(fileURL: fileURL)
+        #expect(w2.items.first { $0.id == a.id }?.found == true)
+
+        // 지운 메모와는 이어지지 않는다
+        w.link(videoID: "vid2", to: b.id)
+        w.remove(b.id)
+        #expect(w.downloadFinished(videoID: "vid2") == nil)
+        w.link(videoID: "vid3", to: UUID())
+        #expect(w.downloadFinished(videoID: "vid3") == nil)
+    }
+}
+
+/// 곡 목록 '새로' 표시·더한 날
+@MainActor
+struct TrackAddedTests {
+    @Test func newWithinOneDay() {
+        let now = Date()
+        let url = URL(fileURLWithPath: "/tmp/a.m4a")
+        #expect(Track(url: url, title: "a", added: now.addingTimeInterval(-3600)).isNew(now: now))
+        #expect(!Track(url: url, title: "a", added: now.addingTimeInterval(-25 * 3600)).isNew(now: now))
+        #expect(!Track(url: url, title: "a").isNew(now: now))
+        #expect(Track(url: url, title: "a").addedSortKey == -1)
+    }
+
+    @Test func addedDateReadsFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("djjk-added-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let f = dir.appendingPathComponent("x.wav")
+        try Data([0]).write(to: f)
+        let d = try #require(Library.addedDate(of: f))
+        #expect(abs(d.timeIntervalSinceNow) < 60)
+    }
+
+    @Test func analyzedCounts() {
+        let lib = Library()
+        #expect(lib.analyzedCount == 0 && lib.unanalyzedCount == 0)
+    }
 }

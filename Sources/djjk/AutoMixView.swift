@@ -15,28 +15,41 @@ struct AutoMixView: View {
                     autoMix.isOn ? autoMix.stop() : autoMix.start()
                 }
                 .buttonStyle(DJButtonStyle(isOn: true, tint: autoMix.isOn ? Theme.warn : Theme.ok, small: true))
-                .help("대기열의 곡을 차례로 쉬는 덱에 올려, 박을 맞춰 자연스럽게 넘겨요")
+                .disabled(!autoMix.isOn && autoMix.queue.isEmpty)
+                .help(!autoMix.isOn && autoMix.queue.isEmpty
+                      ? "대기열이 비어 있어요. 먼저 곡을 담아 주세요"
+                      : "대기열의 곡을 차례로 쉬는 덱에 올려, 박을 맞춰 자연스럽게 넘겨요")
 
-                Picker("길이", selection: Binding(get: { autoMix.transitionBeats },
-                                                set: { autoMix.transitionBeats = $0 })) {
-                    ForEach(AutoMix.transitionChoices, id: \.self) { Text("\(Int($0))박").tag($0) }
+                DJChoiceMenu(label: "겹치기 \(Int(autoMix.transitionBeats))박",
+                             help: "박을 맞춰 넘길 때 두 곡이 겹치는 길이예요. BPM 을 모르거나 차이가 크면 약 6초 동안 볼륨만 넘겨요") {
+                    ForEach(AutoMix.transitionChoices, id: \.self) { b in
+                        Button(check(autoMix.transitionBeats == b) + "\(Int(b))박") { autoMix.transitionBeats = b }
+                    }
                 }
-                .frame(width: 110)
-                .help("박을 맞춰 넘길 때 두 곡이 겹치는 길이예요. BPM 을 모르거나 차이가 크면 약 6초 동안 볼륨만 넘겨요")
 
-                Picker("방식", selection: Binding(get: { autoMix.style }, set: { autoMix.style = $0 })) {
-                    ForEach(AutoMix.Style.allCases) { Text($0.rawValue).tag($0) }
+                DJChoiceMenu(label: "방식: \(autoMix.style.rawValue)",
+                             help: AutoMix.Style.allCases.map { "\($0.rawValue): \($0.help)" }.joined(separator: "\n")) {
+                    ForEach(AutoMix.Style.allCases) { s in
+                        Button(check(autoMix.style == s) + s.rawValue) { autoMix.style = s }
+                            .help(s.help)
+                    }
                 }
-                .frame(width: 170)
-                .help(AutoMix.Style.allCases.map { "\($0.rawValue): \($0.help)" }.joined(separator: "\n"))
 
-                Picker("끝 무음", selection: Binding(get: { autoMix.silence }, set: { autoMix.silence = $0 })) {
-                    ForEach(AutoMix.Silence.allCases) { Text($0.rawValue).tag($0) }
+                DJChoiceMenu(label: "곡 끝 판단: \(autoMix.silence.rawValue)",
+                             help: "곡 끝의 조용한 부분을 어디부터 끝으로 볼지예요. 페이드아웃이 긴 곡은 '작은 소리도 끝으로'를 고르면 더 일찍 넘겨요") {
+                    ForEach(AutoMix.Silence.allCases) { s in
+                        Button(check(autoMix.silence == s) + s.rawValue) { autoMix.silence = s }
+                    }
                 }
-                .frame(width: 200)
-                .help("곡 끝의 조용한 부분을 어디부터 끝으로 볼지예요. 페이드아웃이 긴 곡은 '작은 소리도 끝으로'를 고르면 더 일찍 넘겨요")
 
                 Spacer()
+                if unknownBPMCount > 0 {
+                    Button(library.isAnalyzingAll ? "BPM 분석 중… (멈추기)" : "BPM 먼저 분석 (\(unknownBPMCount)곡)") {
+                        library.analyzeAll()
+                    }
+                    .buttonStyle(DJButtonStyle(isOn: library.isAnalyzingAll, tint: Theme.warn, small: true))
+                    .help("대기열에 BPM 을 모르는 곡이 있어요. BPM 을 알아야 박을 맞춰 넘기고 'BPM 가까운 순서로'도 쓸 수 있어요")
+                }
                 Button("BPM 가까운 순서로") { autoMix.sortByBPM() }
                     .disabled(autoMix.queue.count < 2)
                     .help("지금 곡(없으면 맨 앞 곡)에서 시작해 템포가 가장 가까운 곡이 다음에 오도록 대기열을 다시 줄 세워요. BPM 을 모르는 곡은 뒤로 가요")
@@ -50,13 +63,21 @@ struct AutoMixView: View {
             .controlSize(.small)
 
             HStack(spacing: 8) {
-                Text(autoMix.status)
-                    .font(.system(size: 12))
-                    .foregroundStyle(autoMix.isOn ? Theme.text : Theme.sub)
-                    .lineLimit(1)
-                    .help(autoMix.status)
+                if autoMix.isOn {
+                    Text(autoMix.status)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .help(autoMix.status)
+                } else {
+                    Text("① 곡 담기 → ② [자동 믹스 켜기] → ③ 필요하면 아래 칸에서 곡마다 들어올 곳·나갈 곳 찍기")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.sub)
+                        .lineLimit(1)
+                        .help("들어올 곳: 이 곡이 자동 믹스로 들어올 때 시작할 자리 · 나갈 곳: 이 곡에서 다음 곡으로 넘기기 시작할 자리. 안 찍으면 곡 끝 소리를 보고 저절로 정해요")
+                }
                 if case .mixing(let p) = autoMix.phase {
-                    ProgressView(value: p).frame(width: 140)
+                    ProgressView(value: p).tint(Theme.ok).frame(width: 140)
                     if autoMix.isBeatMatched {
                         Text("박 맞춤").font(.system(size: 11)).foregroundStyle(Theme.ok)
                     }
@@ -87,7 +108,7 @@ struct AutoMixView: View {
             .djListWell()
             .overlay {
                 if autoMix.queue.isEmpty && !autoMix.isOn {
-                    Text("대기열이 비어 있어요.\n[내 음악 모두 담기]를 누르거나, 내 음악 탭에서 곡을 오른쪽 클릭해 \"자동 믹스에 담기\"로 넣어 주세요.\n덱에서 곡을 틀고 있으면 그 곡부터 이어서 넘겨요.")
+                    Text("대기열이 비어 있어요.\n[내 음악 모두 담기]를 누르거나, 내 음악 탭에서 곡을 골라(⇧·⌘ 누르고 클릭하면 여러 곡) [자동 믹스에 담기]를 눌러 주세요.\n덱에서 곡을 틀고 있으면 그 곡부터 이어서 넘겨요.")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(Theme.sub)
                 }
@@ -107,7 +128,7 @@ struct AutoMixView: View {
             }
             Spacer()
             if autoMix.mixIn(for: item.url) != nil || autoMix.mixOut(for: item.url) != nil {
-                Text("믹스 지점").font(.system(size: 10)).foregroundStyle(Theme.warn)
+                Text("믹스 지점").font(.system(size: 11)).foregroundStyle(Theme.warn)
                     .help("이 곡에 들어올 곳·나갈 곳을 찍어 두었어요")
             }
             Text(autoMix.bpm(of: item.url).map { String(format: "%.1f", $0) } ?? "-")
@@ -123,6 +144,44 @@ struct AutoMixView: View {
     private func addAllTracks() {
         let tracks = library.tracks.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         autoMix.add(tracks.map { AutoMix.Item($0) })
+    }
+
+    /// 대기열에서 BPM 을 모르는 곡 수
+    private var unknownBPMCount: Int {
+        autoMix.queue.reduce(0) { $0 + (autoMix.bpm(of: $1.url) == nil ? 1 : 0) }
+    }
+
+    private func check(_ on: Bool) -> String { on ? "✓ " : "    " }
+}
+
+/// 기기 단추 모양으로 보이는 고르기 메뉴(맥 기본 팝업 대신)
+private struct DJChoiceMenu<Items: View>: View {
+    let label: String
+    let help: String
+    @ViewBuilder let items: () -> Items
+
+    var body: some View {
+        Menu {
+            items()
+        } label: {
+            HStack(spacing: 4) {
+                Text(label)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Theme.text)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .frame(minHeight: 22)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(LinearGradient(colors: [Theme.buttonTop, Theme.buttonBottom], startPoint: .top, endPoint: .bottom))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.buttonBorder))
+        )
+        .help(help)
     }
 }
 

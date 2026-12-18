@@ -89,7 +89,28 @@ public final class WishList {
     public func remove(_ id: WishItem.ID) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         items.remove(at: i)
+        links = links.filter { $0.value != id }
         save()
+    }
+
+    // MARK: 메모에서 찾아 받은 곡은 자동으로 '구했어요'
+
+    /// 받기 중인 유튜브 영상 id → 그 곡을 찾게 한 메모(앱을 끄면 잊음)
+    @ObservationIgnored private var links: [String: WishItem.ID] = [:]
+
+    /// 메모의 [유튜브에서 찾기]로 찾은 결과에서 받기를 시작했을 때 이어 둔다
+    public func link(videoID: String, to id: WishItem.ID) {
+        guard items.contains(where: { $0.id == id }) else { return }
+        links[videoID] = id
+    }
+
+    /// 이어 둔 영상을 다 받았으면 그 메모를 '구했어요'로 바꾼다. 바꾼 메모를 돌려준다
+    @discardableResult
+    public func downloadFinished(videoID: String) -> WishItem? {
+        guard let id = links.removeValue(forKey: videoID),
+              let i = items.firstIndex(where: { $0.id == id }) else { return nil }
+        setFound(id, true)
+        return items[i]
     }
 
     private func load() {

@@ -4,8 +4,8 @@ import DJCore
 /// 곡 목록의 '구할 곡 메모' 탭: 나중에 구할 곡을 적고, 고치고, 지우고, 유튜브 찾기로 바로 넘긴다.
 struct WishListView: View {
     let wishList: WishList
-    /// [유튜브에서 찾기]를 누르면 검색어를 넘긴다
-    let onSearchYouTube: (String) -> Void
+    /// [유튜브에서 찾기]를 누르면 그 메모를 넘긴다(그 검색 결과에서 받으면 자동으로 '구했어요')
+    let onSearchYouTube: (WishItem) -> Void
 
     @State private var title = ""
     @State private var artist = ""
@@ -24,7 +24,7 @@ struct WishListView: View {
                 TextField("아티스트", text: $artist).djField().frame(width: 160)
                 TextField("메모 (어디서 들었는지 등)", text: $note).djField()
                 Button("적기", action: add)
-                    .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.a, minWidth: 54))
+                    .buttonStyle(DJButtonStyle(isOn: true, tint: Theme.text, minWidth: 54))
                     .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .textFieldStyle(.plain)
@@ -34,7 +34,7 @@ struct WishListView: View {
                 ForEach(wishList.items) { item in
                     WishRow(item: item,
                             onToggle: { wishList.setFound(item.id, $0) },
-                            onSearch: { onSearchYouTube(item.searchQuery) },
+                            onSearch: { onSearchYouTube(item) },
                             onEdit: { editing = item },
                             onDelete: { deleting = item })
                 }
@@ -42,7 +42,7 @@ struct WishListView: View {
             .djListWell()
             .overlay {
                 if wishList.items.isEmpty {
-                    Text("나중에 구하고 싶은 곡을 위 칸에 적고 [적기]를 누르세요. 앱을 꺼도 남아요.\n적어 둔 곡의 [유튜브에서 찾기]를 누르면 '유튜브 찾기' 탭에서 바로 찾아 줘요.")
+                    Text("나중에 구하고 싶은 곡을 위 칸에 적고 [적기]를 누르세요. 앱을 꺼도 남아요.\n적어 둔 곡의 [유튜브에서 찾기]를 누르면 '유튜브 찾기' 탭에서 바로 찾아 줘요.\n그 결과에서 곡을 다 받으면 메모가 저절로 '구했어요'로 바뀌어요.")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(Theme.sub)
                 }
@@ -78,10 +78,14 @@ private struct WishRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Toggle("", isOn: Binding(get: { item.found }, set: onToggle))
-                .toggleStyle(.checkbox)
-                .labelsHidden()
-                .help("구했으면 체크해 두세요")
+            Button { onToggle(!item.found) } label: {
+                Image(systemName: item.found ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 15))
+                    .foregroundStyle(item.found ? Theme.ok : Theme.sub)
+            }
+            .buttonStyle(.plain)
+            .help(item.found ? "구했어요 — 누르면 표시를 지워요"
+                             : "구했으면 눌러 표시해요. 메모에서 찾아 받은 곡은 저절로 표시돼요")
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(item.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text)
@@ -91,7 +95,7 @@ private struct WishRow: View {
                     }
                     if item.found {
                         Text("구했어요")
-                            .font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.ok)
+                            .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.ok)
                             .padding(.horizontal, 7).padding(.vertical, 1)
                             .background(Capsule().fill(Theme.ok.opacity(0.14)))
                     }
@@ -157,7 +161,7 @@ private struct WishEditSheet: View {
                     .buttonStyle(DJButtonStyle(small: true))
                 Button("저장") { onSave(item); dismiss() }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.a, small: true))
+                    .buttonStyle(DJButtonStyle(isOn: true, tint: Theme.text, small: true))
                     .disabled(item.title.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }

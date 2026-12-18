@@ -12,19 +12,33 @@ public struct Track: Identifiable, Hashable, Sendable {
     /// 분석한 BPM. 아직 모르면 nil
     public var bpm: Double?
     public var analysis: AnalysisState = .notYet
+    /// 폴더에 들어온 날(Finder 의 '추가된 날짜', 없으면 만든 날). 모르면 nil
+    public var added: Date?
 
     public enum AnalysisState: Sendable, Hashable { case notYet, analyzing, done, failed }
 
-    public init(url: URL, title: String, artist: String = "", duration: Double? = nil) {
+    public init(url: URL, title: String, artist: String = "", duration: Double? = nil, added: Date? = nil) {
         self.id = url
         self.title = title
         self.artist = artist
         self.duration = duration
+        self.added = added
     }
 
     /// 정렬용(모르면 -1)
     public var durationSortKey: Double { duration ?? -1 }
     public var bpmSortKey: Double { bpm ?? -1 }
+    public var addedSortKey: Double { added?.timeIntervalSince1970 ?? -1 }
+
+    /// '새로' 표시를 붙이는 기간(하루)
+    public static let newPeriod: TimeInterval = 24 * 60 * 60
+
+    /// 하루 안에 들어온 곡이면 true ('새로' 표시)
+    public func isNew(now: Date = Date()) -> Bool {
+        guard let added else { return false }
+        let age = now.timeIntervalSince(added)
+        return age >= -60 && age < Self.newPeriod
+    }
 }
 
 /// 내 음악 폴더의 곡 목록.
@@ -90,6 +104,16 @@ public final class Library {
             }
             if let self, self.analyzeToken == token { self.isAnalyzingAll = false }
         }
+    }
+
+    /// BPM 분석이 끝난(찾았거나 못 찾은) 곡 수 — "12/80곡" 진행 표시용
+    public var analyzedCount: Int {
+        tracks.reduce(0) { $0 + ($1.analysis == .done || $1.analysis == .failed ? 1 : 0) }
+    }
+
+    /// 아직 BPM 을 모르는 곡 수
+    public var unanalyzedCount: Int {
+        tracks.reduce(0) { $0 + ($1.analysis == .notYet ? 1 : 0) }
     }
 
     public func stopAnalyzing() {
@@ -202,7 +226,8 @@ public final class Library {
         let url = url.standardizedFileURL
         guard Self.isAudioFile(url) else { return }
         if !tracks.contains(where: { $0.url.standardizedFileURL == url }) {
-            tracks.append(withKnownAnalysis(Track(url: url, title: url.deletingPathExtension().lastPathComponent)))
+            tracks.append(withKnownAnalysis(Track(url: url, title: url.deletingPathExtension().lastPathComponent,
+                                                  added: Self.addedDate(of: url))))
         }
         Task { [weak self] in
             let info = await Library.readInfo(url: url)
@@ -229,19 +254,22 @@ public final class Library {
         if isAnalyzingAll { stopAnalyzing() }
 
         Task { [weak self] in
-            let urls = await Task.detached(priority: .userInitiated) { () -> [URL] in
+            let found = await Task.detached(priority: .userInitiated) { () -> [(URL, Date?)] in
                 var seen = Set<URL>()
-                var all: [URL] = []
+                var all: [(URL, Date?)] = []
                 for (f, recursive) in folders {
                     for u in Library.findAudioFiles(in: f, recursive: recursive) {
                         let s = u.standardizedFileURL
-                        if seen.insert(s).inserted { all.append(s) }
+                        if seen.insert(s).inserted { all.append((s, Library.addedDate(of: s))) }
                     }
                 }
                 return all
             }.value
             guard let self, self.scanToken == token else { return }
-            self.tracks = urls.map { self.withKnownAnalysis(Track(url: $0, title: $0.deletingPathExtension().lastPathComponent)) }
+            let urls = found.map(\.0)
+            self.tracks = found.map { url, added in
+                self.withKnownAnalysis(Track(url: url, title: url.deletingPathExtension().lastPathComponent, added: added))
+            }
             // 곡 정보(제목·아티스트·길이)를 하나씩 채운다
             for url in urls {
                 let info = await Library.readInfo(url: url)
@@ -267,6 +295,12 @@ public final class Library {
             result.append(url)
         }
         return result.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    /// 파일이 폴더에 들어온 날: Finder 의 '추가된 날짜'(옮겨 온 때), 없으면 만든 날
+    public nonisolated static func addedDate(of url: URL) -> Date? {
+        let v = try? url.resourceValues(forKeys: [.addedToDirectoryDateKey, .creationDateKey])
+        return v?.addedToDirectoryDate ?? v?.creationDate
     }
 
     public nonisolated static func readInfo(url: URL) async -> (title: String?, artist: String?, duration: Double?) {
