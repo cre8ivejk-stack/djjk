@@ -20,7 +20,25 @@ public final class Deck {
     public var isLoaded: Bool { fileURL != nil }
     public var remainingTime: Double { max(0, duration - currentTime) }
 
+    // MARK: 믹서 채널 (볼륨·EQ)
+
+    /// 덱 볼륨 0…1
+    public var volume: Float = 1 { didSet { applyGain() } }
+    /// EQ 세기(dB). 가장 낮게(-26 dB) 내리면 그 대역을 끈다(킬).
+    public var eqLow: Float = 0 { didSet { applyEQ() } }
+    public var eqMid: Float = 0 { didSet { applyEQ() } }
+    public var eqHigh: Float = 0 { didSet { applyEQ() } }
+    public static let eqRange: ClosedRange<Float> = -26...6
+
+    /// 크로스페이더가 이 덱에 주는 몫 0…1 (Mixer 가 정한다)
+    public internal(set) var crossfaderGain: Float = 1 { didSet { applyGain() } }
+
+    /// 실제로 나가는 소리 크기 = 볼륨 × 크로스페이더 몫
+    public var outputGain: Float { channel.outputVolume }
+
     @ObservationIgnored private let player = AVAudioPlayerNode()
+    @ObservationIgnored private let channel = AVAudioMixerNode()
+    @ObservationIgnored private let eq = AVAudioUnitEQ(numberOfBands: 3)
     @ObservationIgnored private var file: AVAudioFile?
     @ObservationIgnored private var sampleRate: Double = 44_100
     /// 마지막으로 재생을 시작(또는 멈춤)한 위치(프레임)
@@ -32,7 +50,38 @@ public final class Deck {
 
     public init(name: String) {
         self.name = name
-        AudioEngine.shared.attach(player)
+        setUpEQ()
+        AudioEngine.shared.attachChannel(player: player, channel: channel, eq: eq)
+        applyGain()
+    }
+
+    /// 손잡이 세 개를 모두 가운데(0 dB)로
+    public func resetEQ() {
+        eqLow = 0; eqMid = 0; eqHigh = 0
+    }
+
+    private func setUpEQ() {
+        let low = eq.bands[0], mid = eq.bands[1], high = eq.bands[2]
+        low.filterType = .lowShelf
+        low.frequency = 120
+        mid.filterType = .parametric
+        mid.frequency = 1_000
+        mid.bandwidth = 2.0
+        high.filterType = .highShelf
+        high.frequency = 4_000
+        for b in eq.bands { b.gain = 0; b.bypass = false }
+        eq.globalGain = 0
+    }
+
+    private func applyEQ() {
+        func db(_ v: Float) -> Float { v <= Deck.eqRange.lowerBound + 0.1 ? -96 : min(max(v, Deck.eqRange.lowerBound), Deck.eqRange.upperBound) }
+        eq.bands[0].gain = db(eqLow)
+        eq.bands[1].gain = db(eqMid)
+        eq.bands[2].gain = db(eqHigh)
+    }
+
+    private func applyGain() {
+        channel.outputVolume = min(max(volume, 0), 1) * min(max(crossfaderGain, 0), 1)
     }
 
     // MARK: 곡 올리기
@@ -45,7 +94,7 @@ public final class Deck {
             let f = try AVAudioFile(forReading: url)
             file = f
             sampleRate = f.processingFormat.sampleRate
-            AudioEngine.shared.reconnect(player, format: f.processingFormat)
+            AudioEngine.shared.reconnect(player, to: channel, format: f.processingFormat)
             fileURL = url
             self.title = (title?.isEmpty == false) ? title : url.deletingPathExtension().lastPathComponent
             self.artist = artist

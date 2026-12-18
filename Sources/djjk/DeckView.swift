@@ -2,10 +2,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 import DJCore
 
-/// 가운데 덱 한 칸. deck 이 nil 이면 아직 만들지 않은 덱(틀만 보임).
+/// 가운데 덱 한 칸.
 struct DeckView: View {
     let label: String
-    let deck: Deck?
+    let deck: Deck
     let color: Color
 
     @State private var isDropTarget = false
@@ -15,18 +15,14 @@ struct DeckView: View {
             HStack {
                 Text("덱 \(label)").font(.headline).foregroundStyle(color)
                 Spacer()
-                if let deck {
-                    Button("파일 열기…") { openFile(into: deck) }
-                        .controlSize(.small)
-                } else {
-                    Text("다음 단계에서 열려요").font(.caption).foregroundStyle(.secondary)
-                }
+                Button("파일 열기…") { openFile() }
+                    .controlSize(.small)
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(deck?.title ?? "곡 없음")
+                Text(deck.title ?? "곡 없음")
                     .font(.title2.weight(.semibold)).lineLimit(1)
-                Text(deck?.artist?.isEmpty == false ? deck!.artist! : " ")
+                Text(deck.artist?.isEmpty == false ? deck.artist! : " ")
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
 
@@ -36,33 +32,29 @@ struct DeckView: View {
                     Text("BPM").font(.caption).foregroundStyle(.secondary)
                 }
                 .help("BPM 자동 분석은 다음 단계에서 들어가요")
-                Text("\(formatTime(deck?.currentTime ?? 0)) / \(formatTime(deck?.duration ?? 0))")
+                Text("\(formatTime(deck.currentTime)) / \(formatTime(deck.duration))")
                     .font(.callout.monospacedDigit())
-                Text("남은 시간 \(formatTime(deck?.remainingTime ?? 0))")
+                Text("남은 시간 \(formatTime(deck.remainingTime))")
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             }
 
-            if let deck {
-                OverviewWaveform(deck: deck, color: color).frame(height: 40)
-            } else {
-                RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.45)).frame(height: 40)
-            }
+            OverviewWaveform(deck: deck, color: color).frame(height: 40)
 
             HStack(spacing: 6) {
                 Button {
-                    deck?.togglePlay()
+                    deck.togglePlay()
                 } label: {
-                    Label(deck?.isPlaying == true ? "일시정지" : "재생",
-                          systemImage: deck?.isPlaying == true ? "pause.fill" : "play.fill")
+                    Label(deck.isPlaying ? "일시정지" : "재생",
+                          systemImage: deck.isPlaying ? "pause.fill" : "play.fill")
                         .frame(minWidth: 70)
                 }
-                .disabled(deck?.isLoaded != true)
+                .disabled(!deck.isLoaded)
                 Button {
-                    deck?.stop()
+                    deck.stop()
                 } label: {
                     Label("정지", systemImage: "stop.fill")
                 }
-                .disabled(deck?.isLoaded != true)
+                .disabled(!deck.isLoaded)
                 Group {
                     Button("큐") {}
                     Button("싱크") {}
@@ -93,7 +85,7 @@ struct DeckView: View {
             .disabled(true)
             .help("다음 단계에서 들어가요")
 
-            if let msg = deck?.errorMessage {
+            if let msg = deck.errorMessage {
                 Text(msg).font(.caption).foregroundStyle(.red)
             }
             Spacer(minLength: 0)
@@ -106,13 +98,13 @@ struct DeckView: View {
                     .stroke(isDropTarget ? color : Color.white.opacity(0.12), lineWidth: isDropTarget ? 2 : 1))
         )
         .dropDestination(for: URL.self) { urls, _ in
-            guard let deck, let url = urls.first(where: { $0.isFileURL }) else { return false }
+            guard let url = urls.first(where: { $0.isFileURL }) else { return false }
             deck.load(url: url)
             return true
-        } isTargeted: { isDropTarget = deck != nil && $0 }
+        } isTargeted: { isDropTarget = $0 }
     }
 
-    private func openFile(into deck: Deck) {
+    private func openFile() {
         let panel = NSOpenPanel()
         panel.title = "덱 \(label)에 올릴 음악 파일 고르기"
         panel.allowedContentTypes = [.audio]

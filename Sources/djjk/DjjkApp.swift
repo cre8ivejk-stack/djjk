@@ -5,12 +5,12 @@ import DJCore
 @main
 struct DjjkApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var deckA = Deck(name: "A")
+    @State private var mixer = Mixer()
     @State private var library = Library()
 
     var body: some Scene {
         WindowGroup("djjk") {
-            ContentView(deckA: deckA, library: library)
+            ContentView(mixer: mixer, library: library)
                 .onAppear { library.restoreLastFolder() }
         }
         .defaultSize(width: 1200, height: 800)
@@ -28,25 +28,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 /// A안 정석 3단: 위 확대 파형 두 줄 · 가운데 덱A-믹서-덱B · 아래 곡 목록
 struct ContentView: View {
-    let deckA: Deck
+    let mixer: Mixer
     let library: Library
 
     var body: some View {
         VStack(spacing: 8) {
             VStack(spacing: 4) {
-                ZoomWaveformLane(deck: deckA, label: "덱 A", color: DeckColor.a)
-                ZoomWaveformLane(deck: nil, label: "덱 B", color: DeckColor.b)
+                ZoomWaveformLane(deck: mixer.deckA, label: "덱 A", color: DeckColor.a)
+                ZoomWaveformLane(deck: mixer.deckB, label: "덱 B", color: DeckColor.b)
             }
             .frame(height: 130)
 
             HStack(alignment: .top, spacing: 8) {
-                DeckView(label: "A", deck: deckA, color: DeckColor.a)
-                MixerView().frame(width: 200)
-                DeckView(label: "B", deck: nil, color: DeckColor.b)
+                DeckView(label: "A", deck: mixer.deckA, color: DeckColor.a)
+                MixerView(mixer: mixer).frame(width: 220)
+                DeckView(label: "B", deck: mixer.deckB, color: DeckColor.b)
             }
-            .frame(height: 300)
+            .frame(height: 320)
 
-            LibraryView(library: library, deckA: deckA)
+            LibraryView(library: library, mixer: mixer)
                 .frame(minHeight: 220)
         }
         .padding(10)

@@ -87,6 +87,73 @@ private func makeTestFile() throws -> URL {
     #expect(abs((info.duration ?? 0) - 3) < 0.05)
 }
 
+@Test func crossfaderCurve() {
+    let mid = Mixer.gains(crossfader: 0)
+    #expect(mid.a == 1 && mid.b == 1)                   // 가운데는 둘 다 그대로
+    let left = Mixer.gains(crossfader: -1)
+    #expect(left.a == 1 && left.b == 0)                 // 왼쪽 끝은 A만
+    let right = Mixer.gains(crossfader: 1)
+    #expect(right.a == 0 && right.b == 1)               // 오른쪽 끝은 B만
+    let half = Mixer.gains(crossfader: 0.5)
+    #expect(half.b == 1 && abs(half.a - 0.7071) < 0.001)
+    #expect(Mixer.gains(crossfader: 5).a == 0)          // 범위 밖은 끝으로
+}
+
+@Test @MainActor func mixerAppliesVolumeAndCrossfader() {
+    let mixer = Mixer()
+    #expect(mixer.deckA.outputGain == 1 && mixer.deckB.outputGain == 1)
+    mixer.deckA.volume = 0.5
+    #expect(abs(mixer.deckA.outputGain - 0.5) < 0.001)
+    mixer.crossfader = 1
+    #expect(mixer.deckA.outputGain == 0)
+    #expect(mixer.deckB.outputGain == 1)
+    mixer.crossfader = -1
+    #expect(abs(mixer.deckA.outputGain - 0.5) < 0.001)
+    #expect(mixer.deckB.outputGain == 0)
+    mixer.deckA.eqLow = -26
+    mixer.deckA.eqHigh = 3
+    mixer.deckA.resetEQ()
+    #expect(mixer.deckA.eqLow == 0 && mixer.deckA.eqHigh == 0)
+}
+
+/// 두 덱을 동시에 재생해 둘 다 위치가 흘러가는지 본다.
+@Test @MainActor func twoDecksPlayTogether() async throws {
+    let mixer = Mixer()
+    mixer.deckA.volume = 0
+    mixer.deckB.volume = 0
+    mixer.deckA.load(url: try makeTestFile())
+    mixer.deckB.load(url: try makeTestFile())
+    #expect(mixer.deckForQuickLoad === mixer.deckA)
+    mixer.deckA.play()
+    #expect(mixer.deckForQuickLoad === mixer.deckB)     // A가 돌면 다음 곡은 B로
+    mixer.deckB.play()
+    try await Task.sleep(nanoseconds: 400_000_000)
+    #expect(mixer.deckA.isPlaying && mixer.deckB.isPlaying)
+    #expect(mixer.deckA.currentTime > 0.15)
+    #expect(mixer.deckB.currentTime > 0.15)
+    mixer.deckA.stop()
+    mixer.deckB.stop()
+}
+
+/// 덱 A가 재생 중일 때 덱 B에 곡을 올려도 A가 끊기지 않는지 본다.
+@Test @MainActor func loadingDeckBDoesNotStopDeckA() async throws {
+    let mixer = Mixer()
+    mixer.deckA.volume = 0
+    mixer.deckB.volume = 0
+    mixer.deckA.load(url: try makeTestFile())
+    mixer.deckA.play()
+    try await Task.sleep(nanoseconds: 200_000_000)
+    mixer.deckB.load(url: try makeTestFile())
+    mixer.deckB.play()
+    let before = mixer.deckA.currentTime
+    try await Task.sleep(nanoseconds: 300_000_000)
+    #expect(mixer.deckA.isPlaying)
+    #expect(mixer.deckA.currentTime > before + 0.15)    // A는 계속 흘러감
+    #expect(mixer.deckB.currentTime > 0.1)
+    mixer.deckA.stop()
+    mixer.deckB.stop()
+}
+
 @Test func timeFormatting() {
     #expect(formatTime(0) == "0:00")
     #expect(formatTime(185.7) == "3:05")

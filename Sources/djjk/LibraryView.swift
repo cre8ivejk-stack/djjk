@@ -4,7 +4,7 @@ import DJCore
 /// 아래 곡 목록 칸. 탭: 내 음악 / 유튜브 찾기 / 구할 곡 메모
 struct LibraryView: View {
     let library: Library
-    let deckA: Deck
+    let mixer: Mixer
 
     enum Tab: String, CaseIterable, Identifiable {
         case mine = "내 음악", youtube = "유튜브 찾기", wishlist = "구할 곡 메모"
@@ -58,6 +58,17 @@ struct LibraryView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Button("음악 폴더 고르기…") { chooseFolder() }
                     .controlSize(.small)
+                Divider().padding(.vertical, 4)
+                Text("고른 곡 올리기").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Button("덱 A") { if let t = selectedTrack { load(t, into: mixer.deckA) } }
+                        .tint(DeckColor.a)
+                    Button("덱 B") { if let t = selectedTrack { load(t, into: mixer.deckB) } }
+                        .tint(DeckColor.b)
+                }
+                .controlSize(.small)
+                .buttonStyle(.borderedProminent)
+                .disabled(selectedTrack == nil)
                 Spacer()
             }
             .frame(width: 150, alignment: .leading)
@@ -74,16 +85,17 @@ struct LibraryView: View {
             }
             .contextMenu(forSelectionType: Track.ID.self) { ids in
                 if let id = ids.first, let track = library.tracks.first(where: { $0.id == id }) {
-                    Button("덱 A에 올리기") { load(track) }
+                    Button("덱 A에 올리기") { load(track, into: mixer.deckA) }
+                    Button("덱 B에 올리기") { load(track, into: mixer.deckB) }
                 }
             } primaryAction: { ids in
                 if let id = ids.first, let track = library.tracks.first(where: { $0.id == id }) {
-                    load(track)
+                    load(track, into: mixer.deckForQuickLoad)
                 }
             }
             .overlay {
                 if library.tracks.isEmpty && !library.isScanning {
-                    Text("[음악 폴더 고르기…]를 눌러 내 음악 폴더를 골라 주세요.\n곡을 두 번 누르면 덱 A에 올라가요.")
+                    Text("[음악 폴더 고르기…]를 눌러 내 음악 폴더를 골라 주세요.\n곡을 두 번 누르면 쉬고 있는 덱에 올라가요(오른쪽 클릭으로 덱 A·B 고르기).")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                 }
@@ -105,8 +117,13 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func load(_ track: Track) {
-        deckA.load(url: track.url, title: track.title, artist: track.artist)
+    private var selectedTrack: Track? {
+        guard let selection else { return nil }
+        return library.tracks.first(where: { $0.id == selection })
+    }
+
+    private func load(_ track: Track, into deck: Deck) {
+        deck.load(url: track.url, title: track.title, artist: track.artist)
     }
 
     private func chooseFolder() {
