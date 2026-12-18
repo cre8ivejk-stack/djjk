@@ -12,6 +12,8 @@ public final class YouTubeDownloader {
         public let id = UUID()
         public let input: String
         public var title: String?
+        /// 검색 결과에서 받은 경우 그 영상 id(결과 목록에 "받는 중/받음" 표시용)
+        public var videoID: String?
         public var state: State = .starting
         public var fileURL: URL?
         /// 받는 중 파일을 두는 이 받기만의 임시 폴더
@@ -31,6 +33,11 @@ public final class YouTubeDownloader {
             case .starting, .downloading, .finishing: return true
             default: return false
             }
+        }
+
+        public var isFailed: Bool {
+            if case .failed = state { return true }
+            return false
         }
     }
 
@@ -97,12 +104,178 @@ public final class YouTubeDownloader {
 
     // MARK: 받기
 
+    // MARK: 검색
+
+    /// 검색 결과 한 줄
+    public struct SearchResult: Identifiable, Sendable, Equatable {
+        public let id: String          // 유튜브 영상 id
+        public let title: String
+        public let channel: String?
+        public let duration: Double?   // 초
+        public let thumbnailURL: URL?
+        public let viewCount: Int?
+
+        public var watchURL: String { "https://www.youtube.com/watch?v=" + id }
+    }
+
+    public enum SearchState: Sendable, Equatable {
+        case idle
+        case searching(String)
+        case results(String, [SearchResult])
+        case failed(String, String)    // 검색어, 이유
+    }
+
+    public private(set) var searchState: SearchState = .idle
+    @ObservationIgnored private var searchProcess: Process?
+    @ObservationIgnored private var searchToken = UUID()
+
+    /// 한 번에 보여 줄 검색 결과 수
+    public nonisolated static let searchCount = 12
+
+    /// 검색어로 유튜브를 찾아 결과 목록만 받는다(받기는 하지 않음). 앞 검색이 돌고 있으면 멈춘다.
+    public func search(_ rawQuery: String) {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        cancelSearch()
+        guard let tools else {
+            searchState = .failed(query, "받기 도구(yt-dlp·ffmpeg)가 설치돼 있지 않아요")
+            return
+        }
+        let token = UUID()
+        searchToken = token
+        searchState = .searching(query)
+
+        let p = Process()
+        p.executableURL = tools.ytdlp
+        p.arguments = Self.searchArguments()
+        p.environment = Self.environment(tools: tools)
+        let out = Pipe(), err = Pipe(), inp = Pipe()
+        p.standardOutput = out
+        p.standardError = err
+        p.standardInput = inp
+        do {
+            try p.run()
+        } catch {
+            searchState = .failed(query, "받기 도구를 실행하지 못했어요: \(error.localizedDescription)")
+            return
+        }
+        searchProcess = p
+        // 검색어는 명령 글이 아니라 입력으로 넘긴다. 명령 글로 넘기면 맥이 한글을 자모로 풀어(NFD) 검색이 흐트러진다.
+        let line = Self.searchTarget(query: query, count: Self.searchCount) + "\n"
+        // 도구가 먼저 끝나 관이 닫혀도 앱이 SIGPIPE 로 꺼지지 않게
+        _ = fcntl(inp.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        try? inp.fileHandleForWriting.write(contentsOf: Data(line.utf8))
+        try? inp.fileHandleForWriting.close()
+
+        let outHandle = out.fileHandleForReading, errHandle = err.fileHandleForReading
+        Thread.detachNewThread { [weak self] in
+            // 오류 출력은 따로 읽어 둔다(한쪽 관이 차서 도구가 멈추지 않게)
+            let errBox = DataBox()
+            let errThread = Thread { errBox.data = errHandle.readDataToEndOfFile(); errBox.done.signal() }
+            errThread.start()
+            let data = outHandle.readDataToEndOfFile()
+            errBox.done.wait()
+            p.waitUntilExit()
+            let status = p.terminationStatus
+            let errText = String(data: errBox.data, encoding: .utf8) ?? ""
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.finishSearch(token: token, query: query, data: data, status: status, errText: errText)
+                }
+            }
+        }
+    }
+
+    /// 돌고 있는 검색을 멈추고 결과를 비운다
+    public func cancelSearch() {
+        searchToken = UUID()
+        searchProcess?.terminate()
+        searchProcess = nil
+        searchState = .idle
+    }
+
+    private func finishSearch(token: UUID, query: String, data: Data, status: Int32, errText: String) {
+        guard token == searchToken else { return }   // 그 사이 새 검색을 했거나 취소함
+        searchProcess = nil
+        if status == 0, let results = try? Self.parseSearch(data: data) {
+            searchState = .results(query, results)
+            return
+        }
+        let lastError = errText.split(whereSeparator: \.isNewline).map(String.init)
+            .last { $0.hasPrefix("ERROR:") }
+            .map { String($0.dropFirst(6)).trimmingCharacters(in: .whitespaces) }
+        searchState = .failed(query, Self.friendly(error: lastError, status: status))
+    }
+
+    /// 검색에 넘기는 값: 목록만 빠르게(--flat-playlist), 결과는 JSON 한 덩어리(-J).
+    /// 검색할 줄(searchTarget)은 입력(--batch-file -)으로 넘긴다.
+    public nonisolated static func searchArguments() -> [String] {
+        [
+            "--ignore-config", "--no-cookies", "--no-cookies-from-browser",
+            "--no-plugin-dirs", "--no-cache-dir",
+            "--flat-playlist", "-J",
+            "--batch-file", "-",
+        ]
+    }
+
+    /// 입력으로 넘길 검색 한 줄. 줄바꿈은 빈칸으로(한 줄이어야 함)
+    public nonisolated static func searchTarget(query: String, count: Int) -> String {
+        let oneLine = query.components(separatedBy: .newlines).joined(separator: " ")
+        return "ytsearch\(count):" + oneLine.precomposedStringWithCanonicalMapping
+    }
+
+    /// yt-dlp 검색 JSON 을 결과 목록으로 바꾼다(영상이 아닌 것·id 없는 것은 뺌)
+    public nonisolated static func parseSearch(data: Data) throws -> [SearchResult] {
+        struct Thumb: Decodable { let url: String?; let width: Int? }
+        struct Entry: Decodable {
+            let id: String?
+            let title: String?
+            let channel: String?
+            let uploader: String?
+            let duration: Double?
+            let thumbnails: [Thumb]?
+            let view_count: Int?
+            let ie_key: String?
+        }
+        struct Root: Decodable { let entries: [Entry]? }
+        let root = try JSONDecoder().decode(Root.self, from: data)
+        return (root.entries ?? []).compactMap { e in
+            guard let id = e.id, !id.isEmpty, e.ie_key == nil || e.ie_key == "Youtube" else { return nil }
+            // 썸네일은 가장 작은 것(목록용). 없으면 유튜브 기본 썸네일 주소
+            let thumb = e.thumbnails?.min { ($0.width ?? .max) < ($1.width ?? .max) }?.url
+                .flatMap(URL.init(string:))
+                ?? URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg")
+            return SearchResult(id: id, title: e.title ?? id, channel: e.channel ?? e.uploader,
+                                duration: e.duration, thumbnailURL: thumb, viewCount: e.view_count)
+        }
+    }
+
+    /// 입력이 주소인지(주소면 바로 받고, 아니면 검색)
+    public nonisolated static func isAddress(_ input: String) -> Bool {
+        !target(for: input.trimmingCharacters(in: .whitespacesAndNewlines)).hasPrefix("ytsearch")
+    }
+
+    /// 이 영상을 받는 중이거나 이미 받은 받기
+    public func job(forVideo id: String) -> Job? {
+        jobs.first { $0.videoID == id && $0.state != .cancelled && !$0.isFailed }
+    }
+
+    // MARK: 받기
+
+    /// 검색 결과 하나를 받는다
+    @discardableResult
+    public func start(_ result: SearchResult) -> Job.ID? {
+        start(result.watchURL, title: result.title, videoID: result.id)
+    }
+
     /// 주소나 검색어로 받기 시작. 검색어면 첫 번째 결과를 받는다.
     @discardableResult
-    public func start(_ rawInput: String) -> Job.ID? {
+    public func start(_ rawInput: String, title: String? = nil, videoID: String? = nil) -> Job.ID? {
         let input = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return nil }
         var job = Job(input: input)
+        job.title = title
+        job.videoID = videoID
         guard let tools else {
             job.state = .failed("받기 도구(yt-dlp·ffmpeg)가 설치돼 있지 않아요")
             jobs.insert(job, at: 0)
@@ -165,6 +338,7 @@ public final class YouTubeDownloader {
 
     /// 앱을 끌 때: 돌고 있는 받기를 모두 멈추고 임시 파일을 지운다
     public func cancelAll() {
+        cancelSearch()
         for (id, p) in processes {
             update(id) { $0.state = .cancelled }
             p.terminate()
@@ -316,6 +490,12 @@ public final class YouTubeDownloader {
         if l.contains("is not a valid url") || l.contains("unsupported url") { return "주소를 확인해 주세요 — \(e)" }
         return e
     }
+}
+
+/// 다른 줄기에서 읽은 오류 출력을 넘겨받는 상자(done 신호 뒤에만 읽음)
+private final class DataBox: @unchecked Sendable {
+    var data = Data()
+    let done = DispatchSemaphore(value: 0)
 }
 
 /// 도구 출력 조각을 줄 단위로 나눈다(진행률은 \r 로 끝나기도 함)

@@ -13,10 +13,10 @@ struct YouTubeDownloadView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                TextField("유튜브 주소나 검색어 (검색어면 첫 번째 결과를 받아요)", text: $input)
+                TextField("검색어를 넣으면 결과 목록에서 골라 받고, 유튜브 주소를 넣으면 바로 받아요", text: $input)
                     .textFieldStyle(.roundedBorder)
-                    .onSubmit(startDownload)
-                Button("받기", action: startDownload)
+                    .onSubmit(submit)
+                Button(isAddress ? "받기" : "찾기", action: submit)
                     .buttonStyle(.borderedProminent)
                     .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty || downloader.tools == nil)
             }
@@ -51,14 +51,21 @@ struct YouTubeDownloadView: View {
                 .font(.caption)
             }
 
-            List(downloader.jobs) { job in
-                JobRow(job: job, downloader: downloader, library: library, mixer: mixer)
+            List {
+                searchSection
+                if !downloader.jobs.isEmpty {
+                    Section("받기") {
+                        ForEach(downloader.jobs) { job in
+                            JobRow(job: job, downloader: downloader, library: library, mixer: mixer)
+                        }
+                    }
+                }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .overlay {
-                if downloader.jobs.isEmpty {
-                    Text("받은 곡은 '내 음악' 탭 곡 목록에 바로 들어가요.\n다 받으면 여기서 [덱 A]·[덱 B]로 바로 올릴 수도 있어요.")
+                if downloader.jobs.isEmpty && downloader.searchState == .idle {
+                    Text("검색어를 넣고 [찾기]를 누르면 결과가 여기 떠요. 마음에 드는 곡의 [받기]를 누르세요.\n받은 곡은 '내 음악' 탭 곡 목록에 바로 들어가고, 여기서 [덱 A]·[덱 B]로 바로 올릴 수도 있어요.")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                 }
@@ -70,10 +77,59 @@ struct YouTubeDownloadView: View {
         }
     }
 
-    private func startDownload() {
+    private var isAddress: Bool { YouTubeDownloader.isAddress(input) }
+
+    /// 주소면 바로 받고, 검색어면 결과 목록을 띄운다(검색어는 칸에 남겨 둠)
+    private func submit() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, downloader.tools != nil else { return }
-        if downloader.start(text) != nil { input = "" }
+        if YouTubeDownloader.isAddress(text) {
+            if downloader.start(text) != nil { input = "" }
+        } else {
+            downloader.search(text)
+        }
+    }
+
+    @ViewBuilder
+    private var searchSection: some View {
+        switch downloader.searchState {
+        case .idle:
+            EmptyView()
+        case .searching(let q):
+            Section {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("'\(q)' 찾는 중…").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("그만") { downloader.cancelSearch() }.controlSize(.small)
+                }
+                .font(.caption)
+            }
+        case .failed(let q, let msg):
+            Section {
+                HStack {
+                    Text("'\(q)' 찾지 못했어요: \(msg)").font(.caption).foregroundStyle(.red).lineLimit(2).help(msg)
+                    Spacer()
+                    Button("닫기") { downloader.cancelSearch() }.controlSize(.small)
+                }
+            }
+        case .results(let q, let results):
+            Section {
+                if results.isEmpty {
+                    Text("결과가 없어요. 다른 검색어로 찾아 보세요.").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(results) { r in
+                    SearchResultRow(result: r, downloader: downloader)
+                }
+            } header: {
+                HStack {
+                    Text("'\(q)' 검색 결과 \(results.count)개 — 받을 곡의 [받기]를 누르세요")
+                    Spacer()
+                    Button("결과 닫기") { downloader.cancelSearch() }
+                        .buttonStyle(.borderless).controlSize(.small)
+                }
+            }
+        }
     }
 
     private func chooseFolder() {
@@ -87,6 +143,58 @@ struct YouTubeDownloadView: View {
         if panel.runModal() == .OK, let url = panel.url {
             downloader.setFolder(url)
             library.setDownloadsFolder(url)
+        }
+    }
+}
+
+/// 검색 결과 한 줄: 썸네일 · 제목 · 채널 · 길이 · [받기]
+private struct SearchResultRow: View {
+    let result: YouTubeDownloader.SearchResult
+    let downloader: YouTubeDownloader
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AsyncImage(url: result.thumbnailURL) { image in
+                image.resizable().aspectRatio(contentMode: .fill)
+            } placeholder: {
+                Color.secondary.opacity(0.15)
+            }
+            .frame(width: 80, height: 45)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(result.title).lineLimit(1).help(result.title)
+                HStack(spacing: 6) {
+                    if let ch = result.channel { Text(ch).lineLimit(1) }
+                    if let d = result.duration { Text("· " + formatTime(d)).monospacedDigit() }
+                    if let v = result.viewCount { Text("· 조회 " + Self.views(v)) }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            action
+        }
+        .padding(.vertical, 1)
+    }
+
+    @ViewBuilder
+    private var action: some View {
+        if let job = downloader.job(forVideo: result.id) {
+            Text(job.state == .done ? "받았어요" : "받는 중…")
+                .font(.caption).foregroundStyle(job.state == .done ? .green : .secondary)
+        } else {
+            Button("받기") { downloader.start(result) }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(downloader.tools == nil)
+        }
+    }
+
+    static func views(_ n: Int) -> String {
+        switch n {
+        case 100_000_000...: return String(format: "%.1f억회", Double(n) / 100_000_000)
+        case 10_000...: return "\(n / 10_000)만회"
+        default: return "\(n)회"
         }
     }
 }

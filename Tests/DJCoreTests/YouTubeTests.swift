@@ -132,8 +132,21 @@ import Testing
           if [ "$prev" = "-P" ]; then case "$a" in temp:*) temp="${a#temp:}";; *) home="$a";; esac; fi
           prev="$a"; last="$a"
         done
+        if [ "$last" = "-" ]; then
+          IFS= read -r line
+          case "$line" in
+            ytsearch12:없는곡) echo '{"_type":"playlist","entries":[]}'; exit 0;;
+            ytsearch12:고장) echo "ERROR: Unable to download API page: timed out" >&2; exit 1;;
+            ytsearch12:느린) exec sleep 30;;
+            ytsearch12:*) q="${line#ytsearch12:}"
+               echo '{"_type":"playlist","entries":[{"_type":"url","ie_key":"Youtube","id":"aaa","title":"'"$q"' 하나","channel":"채널1","duration":200,"view_count":12345,"thumbnails":[{"url":"https://i.ytimg.com/vi/aaa/big.jpg","width":720},{"url":"https://i.ytimg.com/vi/aaa/small.jpg","width":360}]},{"_type":"url","ie_key":"Youtube","id":"bbb","title":"'"$q"' 둘","uploader":"올린이2"}]}'
+               exit 0;;
+          esac
+          exit 2
+        fi
         mkdir -p "$temp"
         name="${last#ytsearch1:}"
+        name="${name#https://www.youtube.com/watch?v=}"
         echo "DJJKTITLE 가짜 $name"
         case "$name" in
           bad*) echo "ERROR: [youtube] x: Video unavailable" >&2; exit 1;;
@@ -212,6 +225,91 @@ import Testing
         let job = try await finished(dl, id)
         guard case .failed(let msg) = job.state else { Issue.record("실패가 아님: \(job.state)"); return }
         #expect(msg.contains("볼 수 없는 영상"))
+    }
+
+    @Test func 검색하면_결과_목록만_뜨고_고른_것만_받음() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("받은 곡")
+        let dl = YouTubeDownloader(folder: folder, tools: tools)
+        dl.search("페이드")
+        #expect(dl.searchState == .searching("페이드"))
+        try await waitUntil { if case .results = dl.searchState { true } else { false } }
+        guard case .results(let q, let rs) = dl.searchState else { return }
+        #expect(q == "페이드")
+        #expect(rs.map(\.id) == ["aaa", "bbb"])
+        #expect(rs[0].title == "페이드 하나" && rs[0].channel == "채널1" && rs[0].duration == 200)
+        // 한글이 자모로 풀리지 않고 그대로 도구에 넘어감(바이트까지 같음)
+        #expect(Array(rs[0].title.utf8) == Array("페이드 하나".utf8))
+        #expect(rs[1].channel == "올린이2")
+        // 검색만으로는 아무것도 받지 않음
+        #expect(dl.jobs.isEmpty)
+
+        let id = try #require(dl.start(rs[1]))
+        #expect(dl.job(forVideo: "bbb")?.id == id)
+        #expect(dl.job(forVideo: "aaa") == nil)
+        let job = try await finished(dl, id)
+        #expect(job.state == .done)
+        #expect(job.input == "https://www.youtube.com/watch?v=bbb")
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("bbb.wav").path))
+        // 결과 목록은 그대로 남아 다른 곡도 고를 수 있음
+        if case .results = dl.searchState {} else { Issue.record("결과가 사라짐: \(dl.searchState)") }
+    }
+
+    @Test func 검색_실패_빈_결과_취소() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dl = YouTubeDownloader(folder: root.appendingPathComponent("받은 곡"), tools: tools)
+        dl.search("없는곡")
+        try await waitUntil { if case .results = dl.searchState { true } else { false } }
+        #expect(dl.searchState == .results("없는곡", []))
+
+        dl.search("고장")
+        try await waitUntil { if case .failed = dl.searchState { true } else { false } }
+        guard case .failed(_, let msg) = dl.searchState else { return }
+        #expect(msg.contains("인터넷 연결"))
+
+        // 느린 검색 중에 새로 검색하면 앞 검색 결과는 버림
+        dl.search("느린")
+        dl.search("새 검색")
+        try await waitUntil { if case .results = dl.searchState { true } else { false } }
+        guard case .results(let q, _) = dl.searchState else { return }
+        #expect(q == "새 검색")
+
+        dl.search("느린")
+        dl.cancelSearch()
+        #expect(dl.searchState == .idle)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(dl.searchState == .idle)
+    }
+}
+
+@Suite struct YouTubeSearchParseTests {
+    @Test func 검색_값과_주소_구분() {
+        let a = YouTubeDownloader.searchArguments()
+        #expect(Array(a.suffix(2)) == ["--batch-file", "-"])   // 검색어는 명령 글에 없음
+        #expect(YouTubeDownloader.searchTarget(query: "-x 위험\n둘째 줄", count: 12) == "ytsearch12:-x 위험 둘째 줄")
+        #expect(a.contains("--flat-playlist") && a.contains("-J"))
+        #expect(a.contains("--ignore-config") && a.contains("--no-cookies") && a.contains("--no-cookies-from-browser"))
+        #expect(!a.contains("--cookies"))
+        #expect(YouTubeDownloader.isAddress("https://youtu.be/abc"))
+        #expect(YouTubeDownloader.isAddress("  youtube.com/watch?v=abc "))
+        #expect(!YouTubeDownloader.isAddress("Alan Walker Fade"))
+    }
+
+    @Test func 실제_검색_출력_꼴_읽기() throws {
+        // yt-dlp 2026.12.12 실제 출력에서 줄인 것
+        let json = """
+        {"id": "q", "_type": "playlist", "entries": [{"_type": "url", "ie_key": "Youtube", "id": "vg95MYlTb3c", "url": "https://www.youtube.com/watch?v=vg95MYlTb3c", "title": "Alan Walker - Fade", "duration": 264, "channel": "Alan Walker", "uploader": "Alan Walker", "thumbnails": [{"url": "https://i.ytimg.com/vi/vg95MYlTb3c/hq720.jpg?a=1", "height": 202, "width": 360}, {"url": "https://i.ytimg.com/vi/vg95MYlTb3c/hq720.jpg?a=2", "height": 404, "width": 720}], "view_count": 6601895, "live_status": null},
+         {"_type": "url", "ie_key": "YoutubeTab", "id": "UCxyz", "title": "어떤 채널"},
+         {"_type": "url", "ie_key": "Youtube", "id": "noThumb", "title": null}]}
+        """
+        let rs = try YouTubeDownloader.parseSearch(data: Data(json.utf8))
+        #expect(rs.map(\.id) == ["vg95MYlTb3c", "noThumb"])   // 채널 결과는 뺌
+        #expect(rs[0].title == "Alan Walker - Fade")
+        #expect(rs[0].duration == 264 && rs[0].viewCount == 6601895)
+        #expect(rs[0].thumbnailURL?.absoluteString == "https://i.ytimg.com/vi/vg95MYlTb3c/hq720.jpg?a=1")
+        #expect(rs[0].watchURL == "https://www.youtube.com/watch?v=vg95MYlTb3c")
+        #expect(rs[1].title == "noThumb")
+        #expect(rs[1].thumbnailURL?.absoluteString == "https://i.ytimg.com/vi/noThumb/mqdefault.jpg")
     }
 }
 
