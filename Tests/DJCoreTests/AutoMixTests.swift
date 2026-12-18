@@ -172,9 +172,9 @@ import Testing
 
     @Test func 대기열_순서_바꾸기와_빼기() {
         let auto = AutoMix(mixer: Mixer())
-        let u = URL(fileURLWithPath: "/없음")
-        auto.add([.init(url: u, title: "1", artist: ""), .init(url: u, title: "2", artist: ""),
-                  .init(url: u, title: "3", artist: "")])
+        let u = { (n: String) in URL(fileURLWithPath: "/없음/\(n).wav") }
+        auto.add([.init(url: u("1"), title: "1", artist: ""), .init(url: u("2"), title: "2", artist: ""),
+                  .init(url: u("3"), title: "3", artist: "")])
         auto.move(auto.queue[2].id, by: -1)
         #expect(auto.queue.map(\.title) == ["1", "3", "2"])
         auto.remove(auto.queue[0].id)
@@ -184,5 +184,19 @@ import Testing
         auto.clear()
         auto.start()
         #expect(!auto.isOn && auto.status.contains("담아"))
+    }
+
+    @Test func 같은_곡은_대기열에_한_번만() {
+        let auto = AutoMix(mixer: Mixer())
+        let x = URL(fileURLWithPath: "/없음/밈.m4a"), y = URL(fileURLWithPath: "/없음/첫느낌.m4a")
+        // 한 번에 같은 곡이 두 번 섞여 와도, 이미 담긴 곡을 다시 담아도 한 번만
+        #expect(auto.add([.init(url: x, title: "밈", artist: ""), .init(url: x, title: "밈", artist: "")]) == 1)
+        #expect(auto.add([.init(url: x, title: "밈", artist: ""), .init(url: y, title: "첫 느낌", artist: "")]) == 1)
+        #expect(auto.add([.init(url: URL(fileURLWithPath: "/없음/./밈.m4a"), title: "밈", artist: "")]) == 0)
+        #expect(auto.queue.map(\.title) == ["밈", "첫 느낌"])
+        // 빼고 나면 다시 담을 수 있음
+        auto.remove(auto.queue[0].id)
+        #expect(auto.add([.init(url: x, title: "밈", artist: "")]) == 1)
+        #expect(auto.queue.map(\.title) == ["첫 느낌", "밈"])
     }
 }

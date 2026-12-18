@@ -116,9 +116,17 @@ public final class AutoMix {
 
     // MARK: 대기열
 
-    public func add(_ items: [Item]) {
-        queue.append(contentsOf: items)
+    /// 대기열 끝에 담는다. 이미 대기열에 있는 곡과 지금 틀고 있는 곡은 다시 담지 않는다(같은 파일이면 같은 곡).
+    /// 담은 곡 수를 돌려준다.
+    @discardableResult
+    public func add(_ items: [Item]) -> Int {
+        var seen = Set(queue.map { $0.url.standardizedFileURL })
+        if isOn, let u = currentDeck?.fileURL?.standardizedFileURL { seen.insert(u) }
+        let fresh = items.filter { seen.insert($0.url.standardizedFileURL).inserted }
+        guard !fresh.isEmpty else { return 0 }
+        queue.append(contentsOf: fresh)
         if isOn { prepareNext() }
+        return fresh.count
     }
 
     public func remove(_ id: Item.ID) {

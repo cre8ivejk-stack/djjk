@@ -118,6 +118,9 @@ struct AutoMixView: View {
 
     private func row(_ item: AutoMix.Item, index: Int) -> some View {
         HStack {
+            // 믹스 지점을 찍으면 다시 그리기. 줄마다 .id(pointsVersion) 를 붙이면 모든 줄이 같은 id 가 되어
+            // 목록이 첫 줄만 되풀이해 그리므로(2026-12-18 버그) 값만 읽어 둔다
+            let _ = autoMix.pointsVersion
             Text(index == 0 ? "다음" : "\(index + 1)").font(.system(size: 11)).foregroundStyle(Theme.sub)
                 .frame(width: 34, alignment: .leading)
             VStack(alignment: .leading, spacing: 0) {
@@ -138,7 +141,6 @@ struct AutoMixView: View {
             Button("✕") { autoMix.remove(item.id) }.help("대기열에서 빼기")
         }
         .buttonStyle(DJButtonStyle(small: true, minWidth: 0))
-        .id(autoMix.pointsVersion)
     }
 
     private func addAllTracks() {
