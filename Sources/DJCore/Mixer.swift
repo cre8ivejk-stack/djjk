@@ -13,9 +13,12 @@ public final class Mixer {
     /// -1 = 덱 A만, 0 = 둘 다 크게, +1 = 덱 B만
     public var crossfader: Float = 0 { didSet { apply() } }
 
-    public init() {
+    /// memory 를 주면 두 덱이 곡별 BPM·큐·핫큐·루프를 저장하고 되살린다
+    public init(memory: TrackMemory? = nil) {
         self.deckA = Deck(name: "A")
         self.deckB = Deck(name: "B")
+        deckA.memory = memory
+        deckB.memory = memory
         apply()
         deckA.onTempoInputsChanged = { [weak self] in self?.tempoInputsChanged(self?.deckA) }
         deckB.onTempoInputsChanged = { [weak self] in self?.tempoInputsChanged(self?.deckB) }

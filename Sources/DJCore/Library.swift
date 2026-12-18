@@ -40,18 +40,31 @@ public final class Library {
     /// "BPM 모두 분석" 진행 중
     public private(set) var isAnalyzingAll = false
 
-    /// 분석한 박자 격자(곡 파일별). 앱을 끄면 사라진다(저장은 다음 단계).
+    /// 분석한 박자 격자(곡 파일별). 이번에 분석한 것만 담고, 저장된 것은 memory 에서 찾는다(knownGrid).
     @ObservationIgnored public private(set) var beatGrids: [URL: BeatGrid] = [:]
     @ObservationIgnored private var failed: Set<URL> = []
+    /// 곡별 정보 저장소(없으면 앱을 끌 때 사라짐)
+    @ObservationIgnored public let memory: TrackMemory?
 
     @ObservationIgnored private var scanToken = 0
     @ObservationIgnored private var analyzeToken = 0
 
-    public init() {}
+    public init(memory: TrackMemory? = nil) {
+        self.memory = memory
+    }
 
-    /// 덱이 분석했거나 사용자가 고친 박자 격자를 기록하고 목록에 보인다.
+    /// 이번에 분석했거나 저장해 둔 박자 격자
+    public func knownGrid(for url: URL) -> BeatGrid? {
+        beatGrids[url] ?? memory?.saved(for: url)?.beatGrid
+    }
+
+    /// 덱이 분석했거나 사용자가 고친 박자 격자를 기록하고 목록에 보인다(저장소가 있으면 저장도).
     public func record(_ grid: BeatGrid?, for url: URL) {
-        if let grid { beatGrids[url] = grid; failed.remove(url) } else { failed.insert(url) }
+        if let grid {
+            beatGrids[url] = grid
+            failed.remove(url)
+            memory?.update(url) { $0.setBeatGrid(grid) }
+        } else { failed.insert(url) }
         if let i = tracks.firstIndex(where: { $0.id == url }) {
             tracks[i].bpm = grid?.bpm
             tracks[i].analysis = grid == nil ? .failed : .done
@@ -92,7 +105,7 @@ public final class Library {
     /// 새로 읽은 곡 목록에 이미 분석한 결과를 붙인다.
     private func withKnownAnalysis(_ t: Track) -> Track {
         var t = t
-        if let g = beatGrids[t.url] { t.bpm = g.bpm; t.analysis = .done }
+        if let g = knownGrid(for: t.url) { t.bpm = g.bpm; t.analysis = .done }
         else if failed.contains(t.url) { t.analysis = .failed }
         return t
     }

@@ -254,6 +254,6 @@ private struct JobRow: View {
         let track = library.tracks.first { $0.url.standardizedFileURL == url.standardizedFileURL }
         let key = track?.url ?? url
         deck.load(url: key, title: track?.title ?? job.title ?? url.deletingPathExtension().lastPathComponent,
-                  artist: track?.artist ?? "", knownBeatGrid: library.beatGrids[key])
+                  artist: track?.artist ?? "", knownBeatGrid: library.knownGrid(for: key))
     }
 }

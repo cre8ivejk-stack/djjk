@@ -5,9 +5,18 @@ import DJCore
 @main
 struct DjjkApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var mixer = Mixer()
-    @State private var library = Library()
+    @State private var mixer: Mixer
+    @State private var library: Library
     @State private var downloader = YouTubeDownloader()
+    /// 곡별 BPM·큐·핫큐·루프 저장소(~/Library/Application Support/djjk/tracks.json)
+    private let memory: TrackMemory
+
+    init() {
+        let m = TrackMemory()
+        memory = m
+        _mixer = State(initialValue: Mixer(memory: m))
+        _library = State(initialValue: Library(memory: m))
+    }
 
     var body: some Scene {
         WindowGroup("djjk") {
@@ -21,8 +30,11 @@ struct DjjkApp: App {
                     downloader.onFinished = { [library] url in library.addFile(url) }
                     // 앱을 끌 때 돌던 받기를 멈추고 임시 파일을 지운다
                     NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
-                                                           object: nil, queue: .main) { [downloader] _ in
-                        MainActor.assumeIsolated { downloader.cancelAll() }
+                                                           object: nil, queue: .main) { [downloader, memory] _ in
+                        MainActor.assumeIsolated {
+                            downloader.cancelAll()
+                            memory.flush()     // 아직 안 쓴 곡 정보를 바로 저장
+                        }
                     }
                     library.setDownloadsFolder(downloader.folderURL)
                     library.restoreLastFolder()

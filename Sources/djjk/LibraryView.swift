@@ -137,7 +137,7 @@ struct LibraryView: View {
 
     private func load(_ track: Track, into deck: Deck) {
         deck.load(url: track.url, title: track.title, artist: track.artist,
-                  knownBeatGrid: library.beatGrids[track.url])
+                  knownBeatGrid: library.knownGrid(for: track.url))
     }
 
     @ViewBuilder

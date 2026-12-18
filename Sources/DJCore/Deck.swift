@@ -63,6 +63,12 @@ public final class Deck {
     /// 퀀타이즈: 켜면 큐·핫큐·루프 위치를 가장 가까운 박에 맞추고, 재생 중 핫큐로 뛸 때 박 위치를 지킨다
     public var quantize = true
 
+    /// 마지막으로 건 루프. 루프 밖으로 이동해 풀려도 남고(다음에 곡을 올리면 다시 걸림), 직접 끄면 지운다
+    public private(set) var savedLoop: LoopRegion?
+
+    /// 곡별 정보 저장소. 있으면 곡을 올릴 때 BPM·큐·핫큐·루프를 되살리고, 바뀔 때마다 저장한다
+    @ObservationIgnored public var memory: TrackMemory?
+
     /// 박자 격자를 찾거나 바꿨을 때 (곡 목록에 알려 주기용)
     @ObservationIgnored public var onBeatGridChanged: ((URL, BeatGrid) -> Void)?
     /// 템포나 박자 격자가 바뀌었을 때 (Mixer 가 싱크 따라가기에 씀)
@@ -159,7 +165,10 @@ public final class Deck {
 
     private func setBeatGrid(_ grid: BeatGrid?) {
         beatGrid = grid
-        if let grid, let url = fileURL { onBeatGridChanged?(url, grid) }
+        if let grid, let url = fileURL {
+            memory?.update(url) { $0.setBeatGrid(grid) }
+            onBeatGridChanged?(url, grid)
+        }
         onTempoInputsChanged?()
     }
 
@@ -197,11 +206,14 @@ public final class Deck {
 
     // MARK: 곡 올리기
 
-    /// 곡을 올린다. knownBeatGrid 가 있으면(곡 목록에서 이미 분석함) 다시 분석하지 않는다.
+    /// 곡을 올린다. knownBeatGrid 가 있거나(곡 목록에서 이미 분석함) 저장된 BPM 이 있으면 다시 분석하지 않는다.
+    /// 저장소에 이 곡의 큐·핫큐·루프가 있으면 되살리고 큐 자리에 선다.
     public func load(url: URL, title: String? = nil, artist: String? = nil, knownBeatGrid: BeatGrid? = nil) {
         stopPlayer()
         loadToken += 1
         let token = loadToken
+        let saved = memory?.saved(for: url)
+        let knownBeatGrid = knownBeatGrid ?? saved?.beatGrid
         do {
             let f = try AVAudioFile(forReading: url)
             file = f
@@ -217,6 +229,7 @@ public final class Deck {
             currentTime = 0
             errorMessage = nil
             resetCues()
+            if let saved { restore(saved) }
         } catch {
             file = nil
             feeder.setFile(nil)
@@ -317,6 +330,7 @@ public final class Deck {
             let here = Double(startFrame) / sampleRate
             cuePoint = snapToBeat(here)
             moveStopped(to: cuePoint)
+            saveCues()
         }
     }
 
@@ -326,11 +340,13 @@ public final class Deck {
     public func setHotCue(_ index: Int) {
         guard isLoaded, hotCues.indices.contains(index) else { return }
         hotCues[index] = snapToBeat(preciseTime)
+        saveCues()
     }
 
     public func clearHotCue(_ index: Int) {
         guard hotCues.indices.contains(index) else { return }
         hotCues[index] = nil
+        saveCues()
     }
 
     /// 곡의 seconds 위치로 뛴다. 재생 중이고 퀀타이즈가 켜져 있으면 박 안의 위치(위상)를 그대로 지켜서
@@ -367,8 +383,16 @@ public final class Deck {
     public func halveLoop() { setLoopLength(loopBeats / 2) }
     public func doubleLoop() { setLoopLength(loopBeats * 2) }
 
-    /// 루프를 푼다. 소리는 끊기지 않고 그대로 앞으로 이어진다.
+    /// 루프를 푼다(사용자가 직접 끔). 소리는 끊기지 않고 그대로 앞으로 이어진다. 저장된 루프도 지운다.
     public func exitLoop() {
+        guard loop != nil || savedLoop != nil else { return }
+        savedLoop = nil
+        deactivateLoop()
+        saveCues()
+    }
+
+    /// 걸린 루프만 푼다(저장된 루프는 남김)
+    private func deactivateLoop() {
         guard loop != nil else { return }
         loop = nil
         feeder.setLoop(nil, seamless: false)
@@ -377,7 +401,7 @@ public final class Deck {
     /// 루프 길이만 바꾼다(켜져 있으면 시작은 그대로 두고 끝을 옮김).
     private func setLoopLength(_ beats: Double) {
         let b = min(max(beats, Deck.loopBeatRange.lowerBound), Deck.loopBeatRange.upperBound)
-        if isLoopOn { setLoop(beats: b) } else { loopBeats = b }
+        if isLoopOn { setLoop(beats: b) } else { loopBeats = b; saveCues() }
     }
 
     /// beats 박 길이의 루프를 건다. 이미 걸려 있으면 시작은 두고 길이만 바꾸고,
@@ -405,7 +429,9 @@ public final class Deck {
         let region = LoopRegion(start: start, end: end, beats: b)
         let wasOn = loop != nil
         loop = region
+        savedLoop = region
         loopBeats = b
+        saveCues()
         let fl = PlaybackFeeder.Loop(start: AVAudioFramePosition(start * sampleRate),
                                      end: min(AVAudioFramePosition(end * sampleRate), file.length))
 
@@ -424,14 +450,54 @@ public final class Deck {
 
     /// 루프 밖으로 가면 루프를 푼다
     private func exitLoopIfOutside(_ seconds: Double) {
-        if let loop, !(seconds >= loop.start - 0.001 && seconds < loop.end) { exitLoop() }
+        if let loop, !(seconds >= loop.start - 0.001 && seconds < loop.end) { deactivateLoop() }
     }
 
     private func resetCues() {
         cuePoint = 0
         hotCues = Array(repeating: nil, count: Deck.hotCueCount)
         loop = nil
+        savedLoop = nil
         feeder.setLoop(nil, seamless: false)
+    }
+
+    /// 저장해 둔 큐·핫큐·루프를 되살린다(곡을 막 올린 뒤, 멈춘 상태에서). 큐 자리로 옮기고,
+    /// 루프는 큐 자리보다 뒤에 있으면 걸어 둔다(재생하다 그곳에 닿으면 되풀이). 앞에 있으면 저장만 해 둔다.
+    private func restore(_ s: SavedTrack) {
+        func clamp(_ t: Double) -> Double? { t.isFinite ? min(max(0, t), duration) : nil }
+        if let c = s.cuePoint.flatMap(clamp) { cuePoint = c }
+        if let h = s.hotCues {
+            for i in hotCues.indices where i < h.count { hotCues[i] = h[i].flatMap(clamp) }
+        }
+        if let b = s.loopBeats, b.isFinite {
+            loopBeats = min(max(b, Deck.loopBeatRange.lowerBound), Deck.loopBeatRange.upperBound)
+        }
+        if let l = s.loop, l.start.isFinite, l.end.isFinite, l.start >= 0, l.start < duration,
+           let file {
+            let region = LoopRegion(start: l.start, end: min(l.end, duration), beats: l.beats)
+            if region.length > 0.005 {
+                savedLoop = region
+                if cuePoint < region.end {
+                    loop = region
+                    feeder.setLoop(PlaybackFeeder.Loop(start: AVAudioFramePosition(region.start * sampleRate),
+                                                       end: min(AVAudioFramePosition(region.end * sampleRate), file.length)),
+                                   seamless: false)
+                }
+            }
+        }
+        moveStopped(to: cuePoint)
+    }
+
+    /// 지금 큐·핫큐·루프를 저장소에 적는다
+    private func saveCues() {
+        guard let memory, let url = fileURL else { return }
+        let cue = cuePoint, hot = hotCues, beats = loopBeats, sl = savedLoop
+        memory.update(url) {
+            $0.cuePoint = cue
+            $0.hotCues = hot
+            $0.loopBeats = beats
+            $0.loop = sl.map(SavedLoop.init)
+        }
     }
 
     /// 멈춘 상태에서 위치만 옮긴다
