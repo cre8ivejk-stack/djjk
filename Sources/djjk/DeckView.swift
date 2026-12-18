@@ -6,6 +6,7 @@ import DJCore
 struct DeckView: View {
     let label: String
     let deck: Deck
+    let mixer: Mixer
     let color: Color
 
     @State private var isDropTarget = false
@@ -27,11 +28,7 @@ struct DeckView: View {
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 14) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text("–").font(.title2.weight(.semibold).monospacedDigit())
-                    Text("BPM").font(.caption).foregroundStyle(.secondary)
-                }
-                .help("BPM 자동 분석은 다음 단계에서 들어가요")
+                bpmBox
                 Text("\(formatTime(deck.currentTime)) / \(formatTime(deck.duration))")
                     .font(.callout.monospacedDigit())
                 Text("남은 시간 \(formatTime(deck.remainingTime))")
@@ -42,7 +39,7 @@ struct DeckView: View {
 
             HStack(spacing: 6) {
                 Button {
-                    deck.togglePlay()
+                    mixer.togglePlay(deck)
                 } label: {
                     Label(deck.isPlaying ? "일시정지" : "재생",
                           systemImage: deck.isPlaying ? "pause.fill" : "play.fill")
@@ -55,13 +52,16 @@ struct DeckView: View {
                     Label("정지", systemImage: "stop.fill")
                 }
                 .disabled(!deck.isLoaded)
-                Group {
-                    Button("큐") {}
-                    Button("싱크") {}
-                    Button("키락") {}
-                }
-                .disabled(true)
-                .help("다음 단계에서 들어가요")
+                Button("큐") {}
+                    .disabled(true)
+                    .help("다음 단계에서 들어가요")
+                toggleButton("싱크", isOn: deck.isSyncOn) { mixer.toggleSync(deck) }
+                    .disabled(!canSync && !deck.isSyncOn)
+                    .help(canSync || deck.isSyncOn
+                          ? "다른 덱의 템포에 맞춰요. 둘 다 재생 중이면 박 위치까지 맞춰요. 켜 두면 다른 덱 템포를 계속 따라가요"
+                          : "두 덱 모두 곡을 올리고 BPM 분석이 끝나야 쓸 수 있어요")
+                toggleButton("키락", isOn: deck.keyLock) { deck.keyLock.toggle() }
+                    .help("켜면 템포를 바꿔도 음 높이가 그대로예요")
             }
 
             HStack(spacing: 6) {
@@ -77,13 +77,28 @@ struct DeckView: View {
             .disabled(true)
             .help("다음 단계에서 들어가요")
 
-            HStack {
+            HStack(spacing: 6) {
                 Text("템포").font(.caption).foregroundStyle(.secondary)
-                Slider(value: .constant(0), in: -8...8)
-                Text("±8%").font(.caption).foregroundStyle(.secondary)
+                Slider(value: Binding(get: { deck.tempoPercent },
+                                      set: { mixer.setTempo(deck, percent: ($0 * 100).rounded() / 100) }),
+                       in: -deck.tempoRange...deck.tempoRange)
+                    .help("왼쪽은 느리게, 오른쪽은 빠르게. 직접 움직이면 싱크가 꺼져요")
+                Text(String(format: "%+.2f%%", deck.tempoPercent))
+                    .font(.caption.monospacedDigit())
+                    .frame(width: 52, alignment: .trailing)
+                Button("0") { mixer.setTempo(deck, percent: 0) }
+                    .controlSize(.small)
+                    .help("템포를 원래 속도로")
+                Menu("±\(Int(deck.tempoRange))%") {
+                    ForEach(Deck.tempoRanges, id: \.self) { r in
+                        Button("±\(Int(r))%") { deck.tempoRange = r }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("템포 밀대 범위")
             }
-            .disabled(true)
-            .help("다음 단계에서 들어가요")
+            .disabled(!deck.isLoaded)
 
             if let msg = deck.errorMessage {
                 Text(msg).font(.caption).foregroundStyle(.red)
@@ -102,6 +117,48 @@ struct DeckView: View {
             deck.load(url: url)
             return true
         } isTargeted: { isDropTarget = $0 }
+    }
+
+    private var canSync: Bool {
+        deck.beatGrid != nil && mixer.other(deck).beatGrid != nil
+    }
+
+    /// BPM: 지금 템포가 반영된 값, 아래 줄에 원래 값과 반·두 배 바로잡기
+    private var bpmBox: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(deck.currentBPM.map { String(format: "%.2f", $0) } ?? "–")
+                    .font(.title2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(deck.isSyncOn ? color : .primary)
+                Text("BPM").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 4) {
+                if deck.isAnalyzingBPM {
+                    Text("분석 중…").font(.caption2).foregroundStyle(.secondary)
+                } else if let bpm = deck.bpm {
+                    Text(String(format: "원래 %.2f", bpm)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    Button("÷2") { deck.halveBPM() }.help("분석한 BPM 이 실제의 두 배일 때 눌러요")
+                    Button("×2") { deck.doubleBPM() }.help("분석한 BPM 이 실제의 절반일 때 눌러요")
+                } else if deck.isLoaded {
+                    Text("박자를 못 찾았어요").font(.caption2).foregroundStyle(.secondary)
+                } else {
+                    Text(" ").font(.caption2)
+                }
+            }
+            .buttonStyle(.borderless)
+            .font(.caption2)
+        }
+        .frame(minWidth: 96, alignment: .leading)
+    }
+
+    /// 켜짐/꺼짐이 보이는 단추
+    @ViewBuilder
+    private func toggleButton(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        if isOn {
+            Button(title, action: action).buttonStyle(.borderedProminent).tint(color)
+        } else {
+            Button(title, action: action)
+        }
     }
 
     private func openFile() {

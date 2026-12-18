@@ -18,8 +18,13 @@ struct ZoomWaveformLane: View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.45))
             if let deck, let wf = deck.waveform {
+                // 템포를 바꾸면 그만큼 곡 시간을 더(덜) 보여 줘서, 두 덱의 박 간격이 화면에서 실제 들리는 대로 보이게
+                let window = windowSeconds * deck.playbackRate
                 Canvas { ctx, size in
-                    drawZoom(ctx: ctx, size: size, waveform: wf, center: deck.currentTime)
+                    drawZoom(ctx: ctx, size: size, waveform: wf, center: deck.currentTime, window: window)
+                    if let grid = deck.beatGrid {
+                        drawBeats(ctx: ctx, size: size, grid: grid, center: deck.currentTime, window: window)
+                    }
                 }
             }
             // 가운데 세로선 = 지금 재생 위치
@@ -40,14 +45,26 @@ struct ZoomWaveformLane: View {
         guard let deck else { return "\(label) — 다음 단계에서 열려요" }
         if !deck.isLoaded { return "\(label) — 곡을 올려 주세요" }
         if deck.isAnalyzing { return "\(label) — 파형 만드는 중…" }
-        return "\(label)  \(deck.title ?? "")"
+        let bpm = deck.currentBPM.map { String(format: "  %.2f BPM", $0) } ?? ""
+        return "\(label)  \(deck.title ?? "")\(bpm)\(deck.isSyncOn ? "  · 싱크" : "")"
     }
 
-    private func drawZoom(ctx: GraphicsContext, size: CGSize, waveform: Waveform, center: Double) {
+    /// 박 위치마다 가는 세로선
+    private func drawBeats(ctx: GraphicsContext, size: CGSize, grid: BeatGrid, center: Double, window: Double) {
+        let start = center - window / 2
+        var lines = Path()
+        for t in grid.beats(from: start, to: start + window) where t >= 0 {
+            let x = CGFloat((t - start) / window) * size.width
+            lines.addRect(CGRect(x: x - 0.5, y: 0, width: 1, height: size.height))
+        }
+        ctx.fill(lines, with: .color(Color.white.opacity(0.35)))
+    }
+
+    private func drawZoom(ctx: GraphicsContext, size: CGSize, waveform: Waveform, center: Double, window: Double) {
         let width = Int(size.width)
         guard width > 0 else { return }
-        let start = center - windowSeconds / 2
-        let secPerPixel = windowSeconds / Double(width)
+        let start = center - window / 2
+        let secPerPixel = window / Double(width)
         let mid = size.height / 2
         var past = Path(), future = Path()
         for x in 0..<width {

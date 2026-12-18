@@ -57,12 +57,16 @@ private func makeTestFile() throws -> URL {
     let url = try makeTestFile()
     let deck = Deck(name: "A")
     deck.load(url: url)
+    let started = Date()
     deck.play()
     #expect(deck.isPlaying)
     try await Task.sleep(nanoseconds: 500_000_000)
     deck.pause()
+    let elapsed = Date().timeIntervalSince(started)   // 여러 시험을 함께 돌리면 0.5초보다 길어질 수 있다
     #expect(!deck.isPlaying)
-    #expect(deck.currentTime > 0.2 && deck.currentTime < 1.0)
+    // 재생은 누른 뒤 0.06초 뒤에 시작한다(여유 있게 0.3초까지 봐준다)
+    #expect(deck.currentTime > elapsed - 0.3 && deck.currentTime <= elapsed - 0.05,
+            "흐른 시간 \(elapsed), 위치 \(deck.currentTime)")
     let pausedAt = deck.currentTime
     try await Task.sleep(nanoseconds: 200_000_000)
     #expect(deck.currentTime == pausedAt)   // 멈춘 뒤에는 그대로

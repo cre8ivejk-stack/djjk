@@ -58,6 +58,10 @@ struct LibraryView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Button("음악 폴더 고르기…") { chooseFolder() }
                     .controlSize(.small)
+                Button(library.isAnalyzingAll ? "분석 멈추기" : "BPM 모두 분석") { library.analyzeAll() }
+                    .controlSize(.small)
+                    .disabled(library.tracks.isEmpty && !library.isAnalyzingAll)
+                    .help("아직 분석하지 않은 곡의 BPM 을 차례로 찾아요. 앱을 끄면 결과는 사라져요(저장은 다음 단계)")
                 Divider().padding(.vertical, 4)
                 Text("고른 곡 올리기").font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 4) {
@@ -76,12 +80,16 @@ struct LibraryView: View {
             Table(visibleTracks, selection: $selection, sortOrder: $sortOrder) {
                 TableColumn("제목", value: \.title)
                 TableColumn("아티스트", value: \.artist)
-                TableColumn("BPM") { _ in Text("-").foregroundStyle(.secondary) }.width(50)
+                TableColumn("BPM", value: \.bpmSortKey) { t in
+                    Text(t.bpm.map { String(format: "%.2f", $0) } ?? "-")
+                        .monospacedDigit()
+                        .foregroundStyle(t.bpm == nil ? .secondary : .primary)
+                }.width(60)
                 TableColumn("키") { _ in Text("-").foregroundStyle(.secondary) }.width(40)
                 TableColumn("길이", value: \.durationSortKey) { t in
                     Text(formatTime(t.duration)).monospacedDigit()
                 }.width(60)
-                TableColumn("분석") { _ in Text("대기").foregroundStyle(.secondary) }.width(60)
+                TableColumn("분석") { t in analysisText(t.analysis) }.width(60)
             }
             .contextMenu(forSelectionType: Track.ID.self) { ids in
                 if let id = ids.first, let track = library.tracks.first(where: { $0.id == id }) {
@@ -123,7 +131,18 @@ struct LibraryView: View {
     }
 
     private func load(_ track: Track, into deck: Deck) {
-        deck.load(url: track.url, title: track.title, artist: track.artist)
+        deck.load(url: track.url, title: track.title, artist: track.artist,
+                  knownBeatGrid: library.beatGrids[track.url])
+    }
+
+    @ViewBuilder
+    private func analysisText(_ s: Track.AnalysisState) -> some View {
+        switch s {
+        case .notYet: Text("대기").foregroundStyle(.secondary)
+        case .analyzing: Text("분석 중…").foregroundStyle(.orange)
+        case .done: Text("완료").foregroundStyle(.green)
+        case .failed: Text("못 찾음").foregroundStyle(.secondary)
+        }
     }
 
     private func chooseFolder() {

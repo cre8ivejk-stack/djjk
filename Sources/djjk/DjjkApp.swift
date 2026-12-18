@@ -11,7 +11,13 @@ struct DjjkApp: App {
     var body: some Scene {
         WindowGroup("djjk") {
             ContentView(mixer: mixer, library: library)
-                .onAppear { library.restoreLastFolder() }
+                .onAppear {
+                    // 덱이 분석한 BPM(또는 ×2·÷2 로 고친 값)을 곡 목록에도 보인다
+                    for deck in [mixer.deckA, mixer.deckB] {
+                        deck.onBeatGridChanged = { [library] url, grid in library.record(grid, for: url) }
+                    }
+                    library.restoreLastFolder()
+                }
         }
         .defaultSize(width: 1200, height: 800)
     }
@@ -40,9 +46,9 @@ struct ContentView: View {
             .frame(height: 130)
 
             HStack(alignment: .top, spacing: 8) {
-                DeckView(label: "A", deck: mixer.deckA, color: DeckColor.a)
+                DeckView(label: "A", deck: mixer.deckA, mixer: mixer, color: DeckColor.a)
                 MixerView(mixer: mixer).frame(width: 220)
-                DeckView(label: "B", deck: mixer.deckB, color: DeckColor.b)
+                DeckView(label: "B", deck: mixer.deckB, mixer: mixer, color: DeckColor.b)
             }
             .frame(height: 320)
 
