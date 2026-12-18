@@ -10,6 +10,9 @@ APP="build/라노DJ.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp -f .build/release/djjk "$APP/Contents/MacOS/djjk"
 cp -f Support/Info.plist "$APP/Contents/Info.plist"
+cp -f Support/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# 독·파인더가 새 아이콘을 다시 읽게 묶음 날짜를 새로 한다
+touch "$APP"
 # 내 맥에서만 쓰는 서명(없어도 켜지지만 붙여 둔다)
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 
