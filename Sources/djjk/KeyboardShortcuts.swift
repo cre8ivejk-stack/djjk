@@ -14,6 +14,15 @@ final class KeyboardShortcuts {
     /// 단축키 안내 창을 띄울지
     var showHelp = false
 
+    /// 덱·크로스페이더·패드 단축키를 쓸지. 끄면 타자를 쳐도 소리가 바뀌지 않는다(⌘ 조합은 그대로 들음).
+    /// 다음에 켤 때도 이어지게 저장한다.
+    var isEnabled: Bool = UserDefaults.standard.object(forKey: "keyboardShortcutsOn") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(isEnabled, forKey: "keyboardShortcutsOn") }
+    }
+
+    /// 곡 목록 탭을 고르는 방법(곡 목록 화면이 넣어 줄 수 있음). 없으면 창 안 맥 기본 탭 묶음을 찾아 누른다.
+    @ObservationIgnored var selectTab: ((Int) -> Void)?
+
     @ObservationIgnored private weak var mixer: Mixer?
     /// 효과음 샘플러(곡 목록 화면이 만들어 넣어 줌). ⌥1~⌥8 로 패드를 친다.
     @ObservationIgnored weak var sampler: Sampler?
@@ -88,6 +97,8 @@ final class KeyboardShortcuts {
             return false
         }
         if mods.contains(.control) { return false }
+        // 단축키를 꺼 두면 덱·크로스페이더·패드 키는 듣지 않는다
+        if !isEnabled { return false }
 
         // 글 쓰는 칸에 커서가 있거나, 안내 창·고치기 창이 떠 있으면 덱·패드 단축키는 쉰다
         if let window = event.window {
@@ -160,6 +171,7 @@ final class KeyboardShortcuts {
     /// 곡 목록 화면은 고치지 않고, 창 안의 탭 단추 묶음("내 음악"이 든 것)을 찾아 누른다.
     @discardableResult
     static func selectLibraryTab(_ index: Int, in window: NSWindow?) -> Bool {
+        if let select = shared.selectTab { select(index); return true }
         guard let root = (window ?? NSApp.mainWindow ?? NSApp.keyWindow)?.contentView,
               let seg = findTabControl(in: root),
               index < seg.segmentCount else { return false }
@@ -183,7 +195,7 @@ final class KeyboardShortcuts {
 // MARK: 화면에 붙이기
 
 extension View {
-    /// 단축키를 켜고, 오른쪽 위 [단축키] 단추와 안내 창을 단다
+    /// 단축키를 켜고 안내 창을 단다. 켜기/끄기·안내 단추는 믹서 판 위쪽(ShortcutControls)에 있다
     func djKeyboardShortcuts(mixer: Mixer) -> some View {
         modifier(KeyboardShortcutsModifier(mixer: mixer))
     }
@@ -195,18 +207,34 @@ private struct KeyboardShortcutsModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .topTrailing) {
-                Button {
-                    center.showHelp = true
-                } label: {
-                    Label("단축키", systemImage: "keyboard")
-                }
-                .buttonStyle(DJButtonStyle(small: true))
-                .help("키보드 단축키 안내를 열어요 (⌘/)")
-                .padding(.top, 12).padding(.trailing, 14)
-            }
             .sheet(isPresented: $center.showHelp) { ShortcutHelpView() }
             .onAppear { KeyboardShortcuts.shared.install(mixer: mixer) }
+    }
+}
+
+/// 믹서 판 위쪽의 단축키 켜기/끄기 단추와 안내 단추. 파형을 가리지 않는다
+struct ShortcutControls: View {
+    @Bindable private var center = KeyboardShortcuts.shared
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button {
+                center.isEnabled.toggle()
+            } label: {
+                Label(center.isEnabled ? "단축키 켬" : "단축키 끔", systemImage: "keyboard")
+            }
+            .buttonStyle(DJButtonStyle(isOn: center.isEnabled, tint: Theme.text, small: true))
+            .help(center.isEnabled
+                  ? "키보드 단축키가 켜져 있어요. 타자를 치면 재생·크로스페이더가 움직일 수 있어요. 누르면 꺼요"
+                  : "키보드 단축키가 꺼져 있어요. 타자를 쳐도 소리가 바뀌지 않아요. 누르면 켜요")
+            Button {
+                center.showHelp = true
+            } label: {
+                Image(systemName: "questionmark")
+            }
+            .buttonStyle(DJButtonStyle(small: true))
+            .help("키보드 단축키 안내를 열어요 (⌘/)")
+        }
     }
 }
 
@@ -237,7 +265,7 @@ struct ShortcutHelpView: View {
         ("크로스페이더 끝까지 (A 쪽 / B 쪽)", "Shift + F / Shift + H"),
         ("샘플러 패드 1~8 치기 (곡 목록 위 패드 줄과 같은 순서)", "⌥1 ~ ⌥8"),
         ("곡 목록 탭: 내 음악 · 유튜브 찾기 · 구할 곡 메모 · 자동 믹스 · 샘플러", "⌘1 ~ ⌘5"),
-        ("이 안내 열기", "⌘/"),
+        ("이 안내 열기 (단축키를 꺼 둬도 들어요)", "⌘/"),
     ]
 
     var body: some View {
@@ -250,7 +278,7 @@ struct ShortcutHelpView: View {
                     .keyboardShortcut(.cancelAction)
                     .buttonStyle(DJButtonStyle(small: true))
             }
-            Text("왼손은 덱 A, 오른손은 덱 B, 가운데 F·G·H 는 크로스페이더, ⌥(option)+숫자는 효과음 패드예요. 한글 입력 상태여도 똑같이 들어요. 검색 칸처럼 글을 쓰는 칸에 커서가 있으면 덱·패드 단축키는 쉬어요(칸 밖을 한 번 누르면 다시 들어요).")
+            Text("왼손은 덱 A, 오른손은 덱 B, 가운데 F·G·H 는 크로스페이더, ⌥(option)+숫자는 효과음 패드예요. 한글 입력 상태여도 똑같이 들어요. 검색 칸처럼 글을 쓰는 칸에 커서가 있으면 덱·패드 단축키는 쉬어요(칸 밖을 한 번 누르면 다시 들어요). 믹서 위 [단축키 켬] 단추를 누르면 단축키를 통째로 끌 수 있어요. 덱 단추에 마우스를 올려도 단축키가 보여요. 박 맞춤·키락·처음으로는 단축키가 없어요.")
                 .font(.system(size: 12)).foregroundStyle(Theme.sub)
                 .fixedSize(horizontal: false, vertical: true)
 

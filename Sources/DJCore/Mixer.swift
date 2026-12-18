@@ -30,7 +30,10 @@ public final class Mixer {
 
     /// 사용자가 템포 밀대를 움직였을 때. 직접 움직이면 그 덱의 싱크는 꺼진다.
     public func setTempo(_ deck: Deck, percent: Double) {
-        deck.isSyncOn = false
+        if deck.isSyncOn {
+            deck.isSyncOn = false
+            deck.announce("템포를 직접 움직여서 싱크가 꺼졌어요")
+        }
         deck.tempoPercent = min(max(percent, -deck.tempoRange), deck.tempoRange)
     }
 

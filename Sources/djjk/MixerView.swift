@@ -8,20 +8,34 @@ struct MixerView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Text("믹서")
-                .font(.system(size: 10.5, weight: .bold)).tracking(2)
-                .foregroundStyle(Theme.sub)
+            HStack(spacing: 4) {
+                Text("믹서")
+                    .font(.system(size: 11, weight: .bold)).tracking(2)
+                    .foregroundStyle(Theme.sub)
+                Spacer(minLength: 0)
+                ShortcutControls()
+            }
             HStack(alignment: .top, spacing: 10) {
                 EQColumn(deck: mixer.deckA, name: "A", color: DeckColor.a)
                 VStack(spacing: 4) {
                     HStack(alignment: .bottom, spacing: 6) {
                         VolumeFader(deck: mixer.deckA, color: DeckColor.a)
-                        LevelMeterBar(meter: mixer.deckA.meter)
-                        LevelMeterBar(meter: mixer.deckB.meter)
+                        LevelMeterBar(meter: mixer.deckA.meter, name: "A")
+                        LevelMeterBar(meter: mixer.deckB.meter, name: "B")
                         VolumeFader(deck: mixer.deckB, color: DeckColor.b)
                     }
-                    .frame(height: 150)
-                    Text("볼륨").font(.system(size: 9.5)).foregroundStyle(Theme.sub)
+                    .frame(height: 140)
+                    // 볼륨 %: 왼쪽 덱 A · 오른쪽 덱 B
+                    HStack(spacing: 0) {
+                        Text("\(Int((mixer.deckA.volume * 100).rounded()))").foregroundStyle(DeckColor.a)
+                            .frame(width: 26, alignment: .leading)
+                        Text("볼륨").foregroundStyle(Theme.sub).fixedSize()
+                        Text("\(Int((mixer.deckB.volume * 100).rounded()))").foregroundStyle(DeckColor.b)
+                            .frame(width: 26, alignment: .trailing)
+                    }
+                    .fixedSize()
+                    .font(.system(size: 11, weight: .semibold))
+                    .help("볼륨 % (왼쪽 덱 A · 오른쪽 덱 B)")
                 }
                 .padding(.top, 22)
                 EQColumn(deck: mixer.deckB, name: "B", color: DeckColor.b)
@@ -31,11 +45,11 @@ struct MixerView: View {
                 HStack {
                     Text("A").foregroundStyle(DeckColor.a)
                     Spacer()
-                    Text("크로스페이더").foregroundStyle(Theme.sub)
+                    Text(crossfaderText).foregroundStyle(Theme.sub)
                     Spacer()
                     Text("B").foregroundStyle(DeckColor.b)
                 }
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 11, weight: .bold))
                 Fader(value: $mixer.crossfader, range: -1...1, defaultValue: 0, axis: .horizontal,
                       tint: Theme.text)
                     .frame(height: 26)
@@ -44,6 +58,14 @@ struct MixerView: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .djPanel()
+    }
+
+    /// 크로스페이더 이름 + 가운데가 아니면 어느 쪽으로 얼마나 갔는지
+    private var crossfaderText: String {
+        let x = mixer.crossfader
+        let p = Int((abs(x) * 100).rounded())
+        if p == 0 { return "크로스페이더" }
+        return "크로스페이더 \(x < 0 ? "A" : "B")쪽 \(p)%"
     }
 }
 
@@ -77,6 +99,7 @@ private struct VolumeFader: View {
 /// 소리 크기 막대: 초록→노랑→빨강. 1초에 30번 다시 읽는다
 private struct LevelMeterBar: View {
     let meter: LevelMeter
+    let name: String
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
@@ -105,7 +128,7 @@ private struct LevelMeterBar: View {
             }
         }
         .frame(width: 6)
-        .help("소리 크기")
+        .help("덱 \(name) 소리 크기")
     }
 }
 
@@ -158,7 +181,11 @@ private struct Knob: View {
                 }
                 .onEnded { _ in dragStart = nil })
             .onTapGesture(count: 2) { value = 0 }
-            Text(label).font(.system(size: 9.5)).foregroundStyle(isKilled ? Theme.remaining : Theme.sub)
+            // 돌리는 동안은 이름 자리에 지금 값(dB)을 보인다
+            Text(dragStart != nil ? valueText : label)
+                .font(.system(size: 11, weight: dragStart != nil ? .bold : .regular))
+                .monospacedDigit()
+                .foregroundStyle(isKilled ? Theme.remaining : (dragStart != nil ? Theme.text : Theme.sub))
         }
         .help("\(label) \(valueText) · 위아래로 끌어서 조절, 두 번 누르면 가운데")
     }
@@ -171,8 +198,8 @@ private struct Knob: View {
     }
 }
 
-/// 밀대(볼륨·크로스페이더): 누르거나 끌면 그 위치로, 두 번 누르면 처음 값으로.
-/// 어두운 홈 위에 금속 손잡이, 손잡이 가운데 색 줄
+/// 밀대(볼륨·크로스페이더): 어디를 잡든 "처음 값 + 움직인 만큼"만 바뀐다(눌러도 값이 튀지 않음).
+/// 두 번 누르면 처음 값으로. 어두운 홈 위에 금속 손잡이, 손잡이 가운데 색 줄
 struct Fader: View {
     @Binding var value: Float
     let range: ClosedRange<Float>
@@ -181,6 +208,7 @@ struct Fader: View {
     let tint: Color
 
     private let capThickness: CGFloat = 14
+    @State private var dragStart: Float?
 
     var body: some View {
         GeometryReader { geo in
@@ -215,13 +243,18 @@ struct Fader: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                let frac: CGFloat = axis == .vertical
-                    ? 1 - (g.location.y - capThickness / 2) / max(1, geo.size.height - capThickness)
-                    : (g.location.x - 9) / max(1, geo.size.width - 18)
-                let clamped = Float(min(max(frac, 0), 1))
-                value = range.lowerBound + clamped * (range.upperBound - range.lowerBound)
-            })
+            .gesture(DragGesture(minimumDistance: 1)
+                .onChanged { g in
+                    let start = dragStart ?? value
+                    if dragStart == nil { dragStart = start }
+                    let span = range.upperBound - range.lowerBound
+                    let moved: CGFloat = axis == .vertical
+                        ? -g.translation.height / max(1, geo.size.height - capThickness)
+                        : g.translation.width / max(1, geo.size.width - 18)
+                    let v = start + Float(moved) * span
+                    value = min(max(v, range.lowerBound), range.upperBound)
+                }
+                .onEnded { _ in dragStart = nil })
             .simultaneousGesture(TapGesture(count: 2).onEnded { value = defaultValue })
         }
     }

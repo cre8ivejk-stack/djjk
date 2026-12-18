@@ -20,6 +20,20 @@ public final class Deck {
     public var isLoaded: Bool { fileURL != nil }
     public var remainingTime: Double { max(0, duration - currentTime) }
 
+    /// 덱 위에 잠깐 띄우는 알림(싱크가 꺼짐·템포가 잘림·큐 저장 등). 화면이 몇 초 뒤 감춘다
+    public struct Notice: Equatable, Sendable {
+        public let id: Int
+        public let text: String
+    }
+    public private(set) var notice: Notice?
+    @ObservationIgnored private var noticeCount = 0
+
+    /// 덱 위에 짧은 알림을 띄운다(같은 글이어도 새로 뜬다)
+    public func announce(_ text: String) {
+        noticeCount += 1
+        notice = Notice(id: noticeCount, text: text)
+    }
+
     // MARK: 템포·박자
 
     /// 분석한 박자 격자(원래 속도 기준). 분석 전이거나 못 찾으면 nil
@@ -31,7 +45,14 @@ public final class Deck {
     }
     /// 템포 밀대 범위(±%)
     public var tempoRange: Double = 8 {
-        didSet { if abs(tempoPercent) > tempoRange { tempoPercent = min(max(tempoPercent, -tempoRange), tempoRange) } }
+        didSet {
+            if abs(tempoPercent) > tempoRange {
+                let before = tempoPercent
+                tempoPercent = min(max(tempoPercent, -tempoRange), tempoRange)
+                announce(String(format: "템포 범위를 ±%d%%로 줄여서 템포가 %+.2f%% → %+.2f%%로 바뀌었어요",
+                                Int(tempoRange), before, tempoPercent))
+            }
+        }
     }
     public static let tempoRanges: [Double] = [8, 16, 50]
     /// 키락: 켜면 템포를 바꿔도 음 높이는 그대로
@@ -336,9 +357,13 @@ public final class Deck {
             moveStopped(to: cuePoint)
         } else {
             let here = Double(startFrame) / sampleRate
+            let before = cuePoint
             cuePoint = snapToBeat(here)
             moveStopped(to: cuePoint)
             saveCues()
+            if abs(cuePoint - before) > 0.01 {
+                announce("큐 자리를 \(formatTime(cuePoint))로 저장했어요")
+            }
         }
     }
 
@@ -414,7 +439,12 @@ public final class Deck {
     /// 루프 길이만 바꾼다(켜져 있으면 시작은 그대로 두고 끝을 옮김).
     private func setLoopLength(_ beats: Double) {
         let b = min(max(beats, Deck.loopBeatRange.lowerBound), Deck.loopBeatRange.upperBound)
-        if isLoopOn { setLoop(beats: b) } else { loopBeats = b; saveCues() }
+        if isLoopOn { setLoop(beats: b) } else {
+            loopBeats = b
+            saveCues()
+            let text = b < 1 ? "1/\(Int((1 / b).rounded()))" : "\(Int(b))"
+            announce("루프를 켜면 \(text)박으로 걸려요")
+        }
     }
 
     /// beats 박 길이의 루프를 건다. 이미 걸려 있으면 시작은 두고 길이만 바꾸고,
@@ -441,6 +471,9 @@ public final class Deck {
         guard end - start > 0.005 else { return }
         let region = LoopRegion(start: start, end: end, beats: b)
         let wasOn = loop != nil
+        if !wasOn && beatGrid == nil {
+            announce("박자를 못 찾은 곡이라 120 BPM 기준으로 루프를 걸었어요")
+        }
         loop = region
         savedLoop = region
         loopBeats = b

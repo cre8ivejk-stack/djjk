@@ -122,27 +122,29 @@ struct ZoomWaveformLane: View {
             }
             HStack(spacing: 7) {
                 Text(label.replacingOccurrences(of: "덱 ", with: ""))
-                    .font(.system(size: 10.5, weight: .heavy))
+                    .font(.system(size: 11, weight: .heavy))
                     .foregroundStyle(Theme.background)
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 3).fill(color))
                 Text(statusText).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text)
                 if let deck, deck.isLoaded, let bpm = deck.currentBPM {
                     Text(String(format: "%.2f BPM", bpm) + (deck.isSyncOn ? " · 싱크" : ""))
-                        .font(Theme.mono(10.5)).foregroundStyle(Theme.sub)
+                        .font(Theme.mono(11)).foregroundStyle(Theme.sub)
                 }
             }
+            .help(deck?.title ?? "")
             .padding(.horizontal, 5).padding(.vertical, 3)
             .background(RoundedRectangle(cornerRadius: 4).fill(Theme.well.opacity(0.7)))
             .padding(4)
         }
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.border))
+        .help("\(label) 확대 파형: 가운데 흰 선이 지금 들리는 자리예요. 세로 줄은 박, 밝은 줄은 마디 첫 박이에요")
     }
 
     private var statusText: String {
         guard let deck else { return "다음 단계에서 열려요" }
-        if !deck.isLoaded { return "곡을 올려 주세요" }
+        if !deck.isLoaded { return "\(label)가 비어 있어요 · 아래 곡 목록에서 곡을 두 번 누르거나 덱으로 끌어 놓으세요" }
         if deck.isAnalyzing { return "파형 만드는 중…" }
         return deck.title ?? ""
     }
@@ -224,7 +226,7 @@ struct OverviewWaveform: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.border))
-        .help("누르면 그 위치로 이동해요")
+        .help("곡 전체 파형: 누르거나 끌면 그 위치로 바로 이동해요(재생 중이어도 이동해요)")
     }
 
     private func drawOverview(ctx: GraphicsContext, size: CGSize, waveform: Waveform) {

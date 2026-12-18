@@ -49,6 +49,7 @@ struct DjjkApp: App {
             // 도움말 메뉴: 단축키 안내(⌘/ 는 KeyboardShortcuts 가 직접 받는다)
             CommandGroup(replacing: .help) {
                 Button("라노DJ 키보드 단축키 (⌘/)") { KeyboardShortcuts.shared.showHelp = true }
+                Button("키보드 단축키 켜기/끄기") { KeyboardShortcuts.shared.isEnabled.toggle() }
             }
         }
     }
@@ -79,9 +80,9 @@ struct ContentView: View {
             .frame(height: 136)
 
             HStack(alignment: .top, spacing: 8) {
-                DeckView(label: "A", deck: mixer.deckA, mixer: mixer, color: DeckColor.a)
+                DeckView(label: "A", deck: mixer.deckA, mixer: mixer, color: DeckColor.a, guide: guide)
                 MixerView(mixer: mixer).frame(width: 236)
-                DeckView(label: "B", deck: mixer.deckB, mixer: mixer, color: DeckColor.b)
+                DeckView(label: "B", deck: mixer.deckB, mixer: mixer, color: DeckColor.b, guide: guide)
             }
             .frame(height: 372)
 
@@ -91,7 +92,7 @@ struct ContentView: View {
         .padding(8)
         .frame(minWidth: 1100, minHeight: 760)
         .background(Theme.background)
-        .tint(DeckColor.a)
+        .tint(Theme.text)      // 파랑·주황은 덱 전용, 앱 기본색은 밝은 중립색
         .preferredColorScheme(.dark)
         .djKeyboardShortcuts(mixer: mixer)   // 키보드 단축키·[단축키] 안내 단추
         .onAppear {
@@ -99,5 +100,25 @@ struct ContentView: View {
             mixer.deckA.startMetering()
             mixer.deckB.startMetering()
         }
+    }
+
+    /// 빈 덱의 첫 실행 안내 단추: 음악 폴더 고르기 → '내 음악' 탭, 유튜브에서 받기 → '유튜브 찾기' 탭
+    private var guide: DeckGuideActions {
+        DeckGuideActions(
+            chooseMusicFolder: { [library] in
+                let panel = NSOpenPanel()
+                panel.title = "음악 폴더 고르기"
+                panel.canChooseDirectories = true
+                panel.canChooseFiles = false
+                panel.allowsMultipleSelection = false
+                panel.directoryURL = library.folderURL
+                    ?? FileManager.default.urls(for: .musicDirectory, in: .userDomainMask).first
+                if panel.runModal() == .OK, let url = panel.url {
+                    library.scan(folder: url)
+                    KeyboardShortcuts.selectLibraryTab(0, in: nil)
+                }
+            },
+            openYouTube: { KeyboardShortcuts.selectLibraryTab(1, in: nil) }
+        )
     }
 }
