@@ -41,7 +41,7 @@ public final class AutoMix {
         public var id: String { rawValue }
         public var help: String {
             switch self {
-            case .crossfaderOnly: return "EQ 는 건드리지 않고 크로스페이더만 옮겨요"
+            case .crossfaderOnly: return "고음·중음·저음 손잡이는 건드리지 않고 크로스페이더만 옮겨요"
             case .bassSwap: return "들어오는 곡은 저음을 끈 채 시작하고, 절반에서 두 곡의 저음을 맞바꿔요. 저음이 겹쳐 웅웅거리지 않아요"
             case .highsFirst: return "앞 절반 동안 나가는 곡의 고음을 천천히 걷어 내고, 절반에서 저음을 맞바꿔요"
             }
@@ -253,8 +253,10 @@ public final class AutoMix {
     public func stop(message: String = "꺼져 있어요") {
         if let m = mix {
             restoreEQ(m)
+            m.to.isSyncOn = false     // 들어오던 덱이 싱크 켠 채 남지 않게
             mix = nil
         }
+        preparedURL = nil
         timer?.invalidate()
         timer = nil
         phase = .off
@@ -283,22 +285,34 @@ public final class AutoMix {
     private func prepareNext() {
         guard phase == .playing, let current = currentDeck else { return }
         let next = mixer.other(current)
-        guard let item = queue.first else {
-            status = "지금 곡이 마지막이에요. 대기열에 곡을 더 담으면 이어서 넘겨요"
-            return
-        }
         guard !next.isPlaying else {
             status = "덱 \(next.name)이 재생 중이라 다음 곡을 올리지 못했어요"
             return
         }
-        if next.fileURL?.standardizedFileURL != item.url.standardizedFileURL {
-            load(item, into: next)
-            next.isSyncOn = false
-            mixer.setTempo(next, percent: 0)
+        var skipped: [String] = []
+        while let item = queue.first {
+            if next.fileURL?.standardizedFileURL != item.url.standardizedFileURL {
+                load(item, into: next)
+                next.isSyncOn = false
+                mixer.setTempo(next, percent: 0)
+            }
+            if next.isLoaded && next.fileURL?.standardizedFileURL == item.url.standardizedFileURL {
+                preparedURL = next.fileURL?.standardizedFileURL
+                status = (skipped.isEmpty ? "" : "열 수 없는 곡을 건너뛰었어요(\(skipped.joined(separator: ", "))). ")
+                    + "다음 곡을 덱 \(next.name)에 올려 두었어요: \(item.title)"
+                return
+            }
+            // 열 수 없는 곡(지워졌거나 망가진 파일)은 대기열에서 빼고 다음 곡으로
+            skipped.append(item.title)
+            queue.removeFirst()
         }
-        status = next.isLoaded ? "다음 곡을 덱 \(next.name)에 올려 두었어요: \(item.title)"
-                               : "다음 곡을 열 수 없어요: \(item.title)"
+        preparedURL = next.fileURL?.standardizedFileURL
+        status = (skipped.isEmpty ? "" : "열 수 없는 곡을 건너뛰었어요(\(skipped.joined(separator: ", "))). ")
+            + "지금 곡이 마지막이에요. 대기열에 곡을 더 담으면 이어서 넘겨요"
     }
+
+    /// 자동 믹스가 쉬는 덱에 올려 둔 곡(사용자가 손으로 다른 곡을 올렸는지 알아보려고)
+    @ObservationIgnored private var preparedURL: URL?
 
     private func load(_ item: Item, into deck: Deck) {
         deck.load(url: item.url, title: item.title, artist: item.artist, knownBeatGrid: knownGrid(item.url))
@@ -327,9 +341,14 @@ public final class AutoMix {
             } else if from.isLoaded && from.currentTime < from.duration - 0.05 {
                 status = "덱 \(from.name)이 멈춰 있어요. 다시 틀면 이어서 자동으로 넘겨요"
                 return
-            } else if !queue.isEmpty {
-                // 넘기기 전에 곡이 끝남(아주 짧은 곡 등) → 다음 곡을 바로 시작
-                beginMix(from: from, to: to, at: from.currentTime)
+            } else if let item = queue.first {
+                // 넘기기 전에 곡이 끝남(아주 짧은 곡 등) → 다음 곡을 바로 시작(올라가 있을 때만)
+                if to.isLoaded && to.fileURL?.standardizedFileURL == item.url.standardizedFileURL {
+                    beginMix(from: from, to: to, at: from.currentTime)
+                } else {
+                    prepareNext()
+                    if queue.isEmpty { stop(message: "대기열의 곡을 다 틀었어요") }
+                }
             } else {
                 stop(message: "대기열의 곡을 다 틀었어요")
             }
@@ -337,7 +356,14 @@ public final class AutoMix {
         }
         guard let item = queue.first else { return }
         if to.isPlaying { return }
-        if to.fileURL?.standardizedFileURL != item.url.standardizedFileURL { prepareNext(); return }
+        if to.fileURL?.standardizedFileURL != item.url.standardizedFileURL {
+            // 자동 믹스가 올린 곡이 아닌 다른 곡이 있으면 사용자가 손으로 올린 것 → 덮어쓰지 않고 멈춘다
+            if let u = to.fileURL?.standardizedFileURL, let p = preparedURL, u != p {
+                stop(message: "덱 \(to.name)에 곡을 직접 올려서 자동 믹스를 멈췄어요")
+                return
+            }
+            prepareNext(); return
+        }
         guard to.isLoaded else { return }
         let plan = currentPlan(from: from, to: to)
         // 박을 맞출 때는 내려박 0.1초 남짓 전에 시작 준비(싱크가 0.06초 뒤 시각에 맞춰 튼다)
@@ -355,7 +381,7 @@ public final class AutoMix {
         let fromLow = from.eqLow, toLow = to.eqLow, fromHigh = from.eqHigh
         let synced = plan.synced && from.isPlaying
         // 들어오는 곡은 시작점에 세우고(저음 바꿔 끼기면 저음을 끈 채) 시작
-        to.exitLoop()
+        to.releaseLoop()     // 걸린 루프만 풀고 그 곡에 저장된 루프는 남긴다
         to.seek(to: AutoMix.entryPoint(of: to, beatMatched: synced, mixIn: to.fileURL.flatMap { mixIn(for: $0) }))
         if style != .crossfaderOnly { to.eqLow = Deck.eqRange.lowerBound }
         if synced {
@@ -422,10 +448,11 @@ public final class AutoMix {
         m.from.pause()
         m.from.eqLow = m.fromLow
         m.from.eqHigh = m.fromHigh
+        // 들어온 곡은 맞춘 템포를 그대로 두고 싱크만 먼저 끈다.
+        // 나간 덱 템포를 0% 로 되돌릴 때 들어온 덱이 따라 움직이지 않게 반드시 이 순서로.
+        m.to.isSyncOn = false
         m.from.isSyncOn = false
         mixer.setTempo(m.from, percent: 0)
-        // 들어온 곡은 맞춘 템포를 그대로 두고 싱크만 끈다(다음 곡을 올려도 템포가 흔들리지 않게)
-        m.to.isSyncOn = false
         currentDeck = m.to
         isBeatMatched = false
         phase = .playing

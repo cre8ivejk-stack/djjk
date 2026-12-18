@@ -51,13 +51,14 @@ struct AutoMixView: View {
 
             HStack(spacing: 8) {
                 Text(autoMix.status)
-                    .font(.callout)
-                    .foregroundStyle(autoMix.isOn ? .primary : .secondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(autoMix.isOn ? Theme.text : Theme.sub)
                     .lineLimit(1)
+                    .help(autoMix.status)
                 if case .mixing(let p) = autoMix.phase {
                     ProgressView(value: p).frame(width: 140)
                     if autoMix.isBeatMatched {
-                        Text("박 맞춤").font(.caption).foregroundStyle(.green)
+                        Text("박 맞춤").font(.system(size: 11)).foregroundStyle(Theme.ok)
                     }
                 }
             }
@@ -70,24 +71,25 @@ struct AutoMixView: View {
             List {
                 if let deck = autoMix.currentDeck, autoMix.isOn {
                     HStack {
-                        Text("지금").font(.caption).foregroundStyle(.secondary).frame(width: 34, alignment: .leading)
-                        Text("덱 \(deck.name)").font(.caption.bold())
+                        Text("지금").font(.system(size: 11)).foregroundStyle(Theme.sub).frame(width: 34, alignment: .leading)
+                        Text("덱 \(deck.name)").font(.system(size: 11, weight: .bold))
                             .foregroundStyle(deck === mixer.deckA ? DeckColor.a : DeckColor.b)
-                        Text(deck.title ?? "-").lineLimit(1)
+                        Text(deck.title ?? "-").foregroundStyle(Theme.text).lineLimit(1)
                         Spacer()
                         Text(deck.currentBPM.map { String(format: "%.1f", $0) } ?? "-").monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.sub)
                     }
                 }
                 ForEach(Array(autoMix.queue.enumerated()), id: \.element.id) { index, item in
                     row(item, index: index)
                 }
             }
+            .djListWell()
             .overlay {
                 if autoMix.queue.isEmpty && !autoMix.isOn {
                     Text("대기열이 비어 있어요.\n[내 음악 모두 담기]를 누르거나, 내 음악 탭에서 곡을 오른쪽 클릭해 \"자동 믹스에 담기\"로 넣어 주세요.\n덱에서 곡을 틀고 있으면 그 곡부터 이어서 넘겨요.")
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.sub)
                 }
             }
         }
@@ -95,26 +97,26 @@ struct AutoMixView: View {
 
     private func row(_ item: AutoMix.Item, index: Int) -> some View {
         HStack {
-            Text(index == 0 ? "다음" : "\(index + 1)").font(.caption).foregroundStyle(.secondary)
+            Text(index == 0 ? "다음" : "\(index + 1)").font(.system(size: 11)).foregroundStyle(Theme.sub)
                 .frame(width: 34, alignment: .leading)
             VStack(alignment: .leading, spacing: 0) {
-                Text(item.title).lineLimit(1)
+                Text(item.title).foregroundStyle(Theme.text).lineLimit(1)
                 if !item.artist.isEmpty {
-                    Text(item.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(item.artist).font(.system(size: 11)).foregroundStyle(Theme.sub).lineLimit(1)
                 }
             }
             Spacer()
             if autoMix.mixIn(for: item.url) != nil || autoMix.mixOut(for: item.url) != nil {
-                Text("믹스 지점").font(.caption2).foregroundStyle(.orange)
+                Text("믹스 지점").font(.system(size: 10)).foregroundStyle(Theme.warn)
                     .help("이 곡에 들어올 곳·나갈 곳을 찍어 두었어요")
             }
             Text(autoMix.bpm(of: item.url).map { String(format: "%.1f", $0) } ?? "-")
-                .monospacedDigit().foregroundStyle(.secondary)
-            Button("↑") { autoMix.move(item.id, by: -1) }.disabled(index == 0)
-            Button("↓") { autoMix.move(item.id, by: 1) }.disabled(index == autoMix.queue.count - 1)
+                .monospacedDigit().foregroundStyle(Theme.sub)
+            Button("↑") { autoMix.move(item.id, by: -1) }.disabled(index == 0).help("한 칸 위로")
+            Button("↓") { autoMix.move(item.id, by: 1) }.disabled(index == autoMix.queue.count - 1).help("한 칸 아래로")
             Button("✕") { autoMix.remove(item.id) }.help("대기열에서 빼기")
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(DJButtonStyle(small: true, minWidth: 0))
         .id(autoMix.pointsVersion)
     }
 
@@ -137,19 +139,20 @@ private struct MixPointsBox: View {
         let mixOut = url.flatMap { autoMix.mixOut(for: $0) }
         let show: (Double?) -> String = { $0.map { formatTime($0) } ?? "–" }
         HStack(spacing: 6) {
-            Text("덱 \(deck.name)").font(.caption.bold()).foregroundStyle(color)
-            Text(deck.title ?? "곡 없음").font(.caption).lineLimit(1).frame(maxWidth: 120, alignment: .leading)
-            Text("들어올 곳 \(show(mixIn))").font(.caption.monospacedDigit())
+            Text("덱 \(deck.name)").font(.system(size: 11, weight: .bold)).foregroundStyle(color)
+            Text(deck.title ?? "곡 없음").font(.system(size: 11)).lineLimit(1).frame(maxWidth: 120, alignment: .leading)
+            Text("들어올 곳 \(show(mixIn))").font(.system(size: 11).monospacedDigit())
             Button("찍기") { autoMix.setMixIn(deck) }
                 .help("지금 재생 위치(가까운 박)를 이 곡이 자동 믹스로 들어올 때 시작할 곳으로 저장해요")
-            Text("나갈 곳 \(show(mixOut))").font(.caption.monospacedDigit())
+            Text("나갈 곳 \(show(mixOut))").font(.system(size: 11).monospacedDigit())
             Button("찍기") { autoMix.setMixOut(deck) }
                 .help("지금 재생 위치(가까운 박)를 이 곡에서 다음 곡으로 넘기기 시작할 곳으로 저장해요")
             Button("지우기") { autoMix.clearMixPoints(deck) }
                 .disabled(mixIn == nil && mixOut == nil)
                 .help("찍어 둔 들어올 곳·나갈 곳을 지우고, 곡 끝 소리를 보고 저절로 정하게 해요")
         }
-        .controlSize(.mini)
+        .buttonStyle(DJButtonStyle(small: true, minWidth: 0))
+        .foregroundStyle(Theme.text)
         .disabled(!deck.isLoaded || !autoMix.canSavePoints)
         .padding(.horizontal, 6).padding(.vertical, 3)
         .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.10)))

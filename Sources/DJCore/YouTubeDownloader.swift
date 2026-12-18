@@ -333,21 +333,38 @@ public final class YouTubeDownloader {
     public func cancel(_ id: Job.ID) {
         guard let p = processes[id] else { return }
         update(id) { $0.state = .cancelled }
-        p.terminate()
+        Self.stopGently(p)
     }
 
-    /// 앱을 끌 때: 돌고 있는 받기를 모두 멈추고 임시 파일을 지운다
+    /// 먼저 Ctrl+C 신호(SIGINT)를 보내 yt-dlp 가 스스로 소리 변환(ffmpeg)까지 정리하게 하고,
+    /// 2초 안에 안 끝나면 끝내기 신호(SIGTERM)를 보낸다.
+    private static func stopGently(_ p: Process) {
+        guard p.isRunning else { return }
+        p.interrupt()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+            if p.isRunning { p.terminate() }
+        }
+    }
+
+    /// 앱을 끌 때: 돌고 있는 받기를 모두 멈추고 임시 파일을 지운다(한 받기에 최대 약 3초만 기다림)
     public func cancelAll() {
         cancelSearch()
         for (id, p) in processes {
             update(id) { $0.state = .cancelled }
-            p.terminate()
+            if p.isRunning { p.interrupt() }
         }
         for (id, p) in processes {
-            p.waitUntilExit()
+            Self.wait(p, seconds: 2)
+            if p.isRunning { p.terminate(); Self.wait(p, seconds: 1) }
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
             if let temp = jobs.first(where: { $0.id == id })?.tempFolder { Self.removeTemp(temp) }
         }
         processes.removeAll()
+    }
+
+    private static func wait(_ p: Process, seconds: Double) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while p.isRunning && Date() < deadline { usleep(20_000) }
     }
 
     /// 받는 중인 것이 있는지(받은 곡 폴더를 바꾸지 못하게)
@@ -474,21 +491,39 @@ public final class YouTubeDownloader {
             return .finishing
         }
         if line.hasPrefix("ERROR:") { return .error(String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)) }
+        // 옵션을 모르는 옛 판 등: "yt-dlp: error: no such option: …"
+        if line.hasPrefix("yt-dlp: error:") {
+            return .error("option " + String(line.dropFirst(14)).trimmingCharacters(in: .whitespaces))
+        }
         return nil
     }
 
+    /// 화면에 보일 한국어 안내. 첫 줄은 한국어만, 도구가 남긴 영어 원문은 둘째 줄 "자세히:" 뒤에 붙인다
+    /// (화면은 첫 줄만 보이고, 원문은 마우스를 올리면 보임).
     nonisolated static func friendly(error: String?, status: Int32) -> String {
-        guard let e = error else { return "받지 못했어요(도구 종료 코드 \(status))" }
+        let general = "잘 되지 않았어요. 잠시 뒤 다시 해 보거나 다른 영상을 골라 주세요"
+        guard let e = error else { return general }
         let l = e.lowercased()
-        if l.contains("unable to download") || l.contains("urlopen") || l.contains("getaddrinfo") || l.contains("timed out") {
-            return "인터넷 연결을 확인해 주세요 — \(e)"
+        let head: String
+        if l.hasPrefix("option ") || l.contains("no such option") {
+            head = "받기 도구가 옛 판이에요. 터미널에서 brew upgrade yt-dlp 를 한 뒤 다시 해 주세요"
+        } else if l.contains("unable to download") || l.contains("urlopen") || l.contains("getaddrinfo") || l.contains("timed out") {
+            head = "인터넷 연결을 확인해 주세요"
+        } else if l.contains("sign in") || l.contains("age") && l.contains("confirm") {
+            head = "로그인이 필요한 영상이라 받을 수 없어요"
+        } else if l.contains("private") || l.contains("unavailable") {
+            head = "볼 수 없는 영상이에요"
+        } else if l.contains("is not a valid url") || l.contains("unsupported url") {
+            head = "주소를 확인해 주세요"
+        } else {
+            head = general
         }
-        if l.contains("sign in") || l.contains("age") && l.contains("confirm") {
-            return "로그인이 필요한 영상이라 받을 수 없어요 — \(e)"
-        }
-        if l.contains("private") || l.contains("unavailable") { return "볼 수 없는 영상이에요 — \(e)" }
-        if l.contains("is not a valid url") || l.contains("unsupported url") { return "주소를 확인해 주세요 — \(e)" }
-        return e
+        return head + "\n자세히: " + e
+    }
+
+    /// 안내 글의 첫 줄(화면에 보일 한국어)
+    public nonisolated static func headline(of message: String) -> String {
+        message.components(separatedBy: "\n").first ?? message
     }
 }
 

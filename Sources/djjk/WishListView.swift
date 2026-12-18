@@ -55,7 +55,7 @@ struct WishListView: View {
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             presenting: deleting) { item in
             Button("지우기", role: .destructive) { wishList.remove(item.id) }
-            Button("그만", role: .cancel) {}
+            Button("취소", role: .cancel) {}
         } message: { item in
             Text(item.artist.isEmpty ? item.title : "\(item.artist) — \(item.title)")
         }
@@ -131,23 +131,39 @@ private struct WishEditSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("구할 곡 고치기").font(.headline)
-            Form {
-                TextField("제목", text: $item.title)
-                TextField("아티스트", text: $item.artist)
-                TextField("메모", text: $item.note, axis: .vertical).lineLimit(2...4)
-                Toggle("구했어요", isOn: $item.found)
+            Text("구할 곡 고치기").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text)
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                GridRow {
+                    Text("제목").font(.system(size: 11)).foregroundStyle(Theme.sub)
+                    TextField("제목", text: $item.title).textFieldStyle(.plain).djField()
+                }
+                GridRow {
+                    Text("아티스트").font(.system(size: 11)).foregroundStyle(Theme.sub)
+                    TextField("아티스트", text: $item.artist).textFieldStyle(.plain).djField()
+                }
+                GridRow {
+                    Text("메모").font(.system(size: 11)).foregroundStyle(Theme.sub)
+                    TextField("메모", text: $item.note, axis: .vertical).lineLimit(2...4)
+                        .textFieldStyle(.plain).djField()
+                }
+                GridRow {
+                    Text("")
+                    Toggle("구했어요", isOn: $item.found).toggleStyle(.checkbox).foregroundStyle(Theme.text)
+                }
             }
             HStack {
                 Spacer()
-                Button("그만") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .buttonStyle(DJButtonStyle(small: true))
                 Button("저장") { onSave(item); dismiss() }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.a, small: true))
                     .disabled(item.title.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(16)
         .frame(width: 420)
+        .background(Theme.background)
+        .preferredColorScheme(.dark)
     }
 }

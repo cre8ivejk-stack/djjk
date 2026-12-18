@@ -392,6 +392,11 @@ public final class Deck {
     public func doubleLoop() { setLoopLength(loopBeats * 2) }
 
     /// 루프를 푼다(사용자가 직접 끔). 소리는 끊기지 않고 그대로 앞으로 이어진다. 저장된 루프도 지운다.
+    /// 걸린 루프만 풀고 저장된 루프는 남긴다(자동 믹스가 곡을 들일 때)
+    public func releaseLoop() {
+        deactivateLoop()
+    }
+
     public func exitLoop() {
         guard loop != nil || savedLoop != nil else { return }
         savedLoop = nil
@@ -450,7 +455,15 @@ public final class Deck {
             if here >= end { moveStopped(to: region.wrap(here)) }
             return
         }
-        if wasOn || feeder.setLoop(fl, seamless: true) { return }
+        if wasOn {
+            // 재생 중 길이만 바꿈(÷2·×2·다른 박): 넣어 둔 소리가 새 끝을 넘었으면 그 자리부터 새로 넣는다
+            feeder.setLoop(fl, seamless: false)
+            if now >= end || feeder.writtenFrame > fl.end {
+                play(from: region.wrap(now), atHostTime: host)
+            }
+            return
+        }
+        if feeder.setLoop(fl, seamless: true) { return }
         // 루프 끝이 이미 재생기에 넣어 둔 소리보다 앞이면(아주 짧은 루프 등) 그 시각부터 새로 넣는다
         feeder.setLoop(fl, seamless: false)
         play(from: region.wrap(now), atHostTime: host)

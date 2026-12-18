@@ -68,6 +68,29 @@ private func worstIntervalError(_ times: [Double], beat: Double) -> Double {
     deck.stop()
 }
 
+/// 재생 중에 루프 길이를 ÷2 하면 소리도 새 길이로 도는지(화면 칸만 바뀌고 소리는 옛 길이로 돌던 문제)
+@Test @MainActor func halveLoopWhilePlayingChangesSound() async throws {
+    let mixer = Mixer()
+    let deck = mixer.deckA
+    deck.volume = 0
+    deck.load(url: try makeBeatFile(bpm: 120, firstBeat: 0, seconds: 12), knownBeatGrid: BeatGrid(bpm: 120, firstBeat: 0))
+    deck.seek(to: 2.05)
+    deck.play()
+    try await Task.sleep(nanoseconds: 200_000_000)
+    deck.setLoop(beats: 4)                                  // 2.0~4.0
+    try await Task.sleep(nanoseconds: 300_000_000)          // 약 2.5초 자리
+    deck.halveLoop()                                        // 2.0~3.0
+    #expect(deck.loop == LoopRegion(start: 2.0, end: 3.0, beats: 2))
+    var outside = 0
+    for _ in 0..<12 {                                       // 1.8초 동안: 옛 길이(4.0까지)로 돌면 3.0 뒤로 나간다
+        try await Task.sleep(nanoseconds: 150_000_000)
+        let t = deck.preciseTime
+        if !(t >= 1.999 && t < 3.001) { outside += 1 }
+    }
+    deck.stop()
+    #expect(outside == 0, "새 루프(2.0~3.0) 밖으로 나간 횟수 \(outside)")
+}
+
 /// 멈춘 상태에서 루프 단추·반·두 배·켜기 끄기와, 루프 밖으로 옮기면 풀리는지
 @Test @MainActor func loopButtonsWhilePaused() throws {
     let deck = Deck(name: "A")

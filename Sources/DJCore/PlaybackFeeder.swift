@@ -95,6 +95,12 @@ final class PlaybackFeeder: @unchecked Sendable {
         return true
     }
 
+    /// 지금까지 재생기에 넣어 둔 곳(곡 위치, 프레임)
+    var writtenFrame: Int64 {
+        lock.lock(); defer { lock.unlock() }
+        return writeFrame
+    }
+
     /// 흘려보낸 양 L 에 나가는 곡 위치(프레임)
     func frame(forL l: Double) -> Double {
         lock.lock(); defer { lock.unlock() }

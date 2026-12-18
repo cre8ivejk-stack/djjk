@@ -1,7 +1,7 @@
 import SwiftUI
 import DJCore
 
-/// 아래 곡 목록 칸. 탭: 내 음악 / 유튜브 찾기 / 구할 곡 메모
+/// 아래 곡 목록 칸. 탭: 내 음악 / 유튜브 찾기 / 구할 곡 메모 / 자동 믹스 / 샘플러
 struct LibraryView: View {
     let library: Library
     let mixer: Mixer
@@ -66,6 +66,7 @@ struct LibraryView: View {
         }
         .onAppear {
             if sampler == nil { sampler = Sampler() }
+            KeyboardShortcuts.shared.sampler = sampler
             if autoMix == nil {
                 let lib = library
                 autoMix = AutoMix(mixer: mixer, memory: mixer.deckA.memory) { lib.knownGrid(for: $0) }

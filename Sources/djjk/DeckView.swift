@@ -132,7 +132,7 @@ struct DeckView: View {
             .disabled(!deck.isLoaded)
 
             if let msg = deck.errorMessage {
-                Text(msg).font(.caption).foregroundStyle(Theme.remaining)
+                Text(msg).font(.system(size: 11)).foregroundStyle(Theme.remaining)
             }
             Spacer(minLength: 0)
         }

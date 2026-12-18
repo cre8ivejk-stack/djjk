@@ -97,7 +97,9 @@ public final class TrackMemory {
 
     private func load() {
         guard let data = try? Data(contentsOf: fileURL) else { return }
-        if let body = try? JSONDecoder().decode(FileBody.self, from: data) {
+        let dec = JSONDecoder()
+        dec.nonConformingFloatDecodingStrategy = Self.nonFinite.decoding
+        if let body = try? dec.decode(FileBody.self, from: data) {
             tracks = body.tracks
         } else {
             // 읽을 수 없는 파일은 덮어쓰지 않게 옆에 옮겨 둔다
@@ -109,9 +111,18 @@ public final class TrackMemory {
         }
     }
 
+    private nonisolated static let nonFinite = (
+        encoding: JSONEncoder.NonConformingFloatEncodingStrategy.convertToString(
+            positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"),
+        decoding: JSONDecoder.NonConformingFloatDecodingStrategy.convertFromString(
+            positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+    )
+
     private func write() {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        // 이상한 숫자(NaN·무한대)가 한 곡에 섞여도 전체 저장이 멈추지 않게 글자로 적는다(읽을 때 걸러 냄)
+        enc.nonConformingFloatEncodingStrategy = Self.nonFinite.encoding
         guard let data = try? enc.encode(FileBody(version: 1, tracks: tracks)) else { return }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: fileURL, options: .atomic)

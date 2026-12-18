@@ -44,6 +44,8 @@ struct DjjkApp: App {
         }
         .defaultSize(width: 1200, height: 800)
         .commands {
+            // 창은 하나만: 새 창(⌘N)을 열면 샘플러·자동 믹스가 두 벌이 되어 설정을 서로 덮어쓰므로 막는다
+            CommandGroup(replacing: .newItem) {}
             // 도움말 메뉴: 단축키 안내(⌘/ 는 KeyboardShortcuts 가 직접 받는다)
             CommandGroup(replacing: .help) {
                 Button("라노DJ 키보드 단축키 (⌘/)") { KeyboardShortcuts.shared.showHelp = true }

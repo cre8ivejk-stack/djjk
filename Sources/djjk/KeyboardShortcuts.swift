@@ -15,6 +15,8 @@ final class KeyboardShortcuts {
     var showHelp = false
 
     @ObservationIgnored private weak var mixer: Mixer?
+    /// 효과음 샘플러(곡 목록 화면이 만들어 넣어 줌). ⌥1~⌥8 로 패드를 친다.
+    @ObservationIgnored weak var sampler: Sampler?
     @ObservationIgnored private var monitor: Any?
 
     /// 템포 한 번 누를 때 바뀌는 양(%). Shift 를 같이 누르면 크게.
@@ -37,6 +39,7 @@ final class KeyboardShortcuts {
 
     enum Key {
         static let n1: UInt16 = 18, n2: UInt16 = 19, n3: UInt16 = 20, n4: UInt16 = 21
+        static let n5: UInt16 = 23, n6: UInt16 = 22
         static let n7: UInt16 = 26, n8: UInt16 = 28, n9: UInt16 = 25, n0: UInt16 = 29
         static let q: UInt16 = 12, w: UInt16 = 13, e: UInt16 = 14
         static let u: UInt16 = 32, i: UInt16 = 34, o: UInt16 = 31
@@ -65,6 +68,9 @@ final class KeyboardShortcuts {
                                  sync: Key.j, tempoDown: Key.k, tempoUp: Key.l,
                                  cue: Key.m, play: Key.comma)
 
+    /// 샘플러 패드 1~8 에 쓰는 숫자 키 자리(⌥ 와 함께)
+    static let padKeys: [UInt16] = [Key.n1, Key.n2, Key.n3, Key.n4, Key.n5, Key.n6, Key.n7, Key.n8]
+
     // MARK: 처리
 
     /// 단축키로 처리했으면 true(그 키는 다른 곳으로 안 보냄)
@@ -72,21 +78,30 @@ final class KeyboardShortcuts {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let code = event.keyCode
 
-        // ⌘ 조합: ⌘1~⌘4 곡 목록 탭, ⌘/ 단축키 안내. 나머지 ⌘ 키는 맥 기본 동작(⌘Q 등)에 맡긴다.
+        // ⌘ 조합: ⌘1~⌘5 곡 목록 탭, ⌘/ 단축키 안내. 나머지 ⌘ 키는 맥 기본 동작(⌘Q 등)에 맡긴다.
         if mods.contains(.command) {
             guard !mods.contains(.control), !mods.contains(.option), !mods.contains(.shift) else { return false }
             if code == Key.slash { showHelp = true; return true }
-            if let i = [Key.n1, Key.n2, Key.n3, Key.n4].firstIndex(of: code) {
+            if let i = [Key.n1, Key.n2, Key.n3, Key.n4, Key.n5].firstIndex(of: code) {
                 return Self.selectLibraryTab(i, in: event.window)
             }
             return false
         }
-        if mods.contains(.control) || mods.contains(.option) { return false }
+        if mods.contains(.control) { return false }
 
-        // 글 쓰는 칸에 커서가 있거나, 안내 창·고치기 창이 떠 있으면 덱 단축키는 쉰다
+        // 글 쓰는 칸에 커서가 있거나, 안내 창·고치기 창이 떠 있으면 덱·패드 단축키는 쉰다
         if let window = event.window {
             if window.firstResponder is NSTextView { return false }
             if window.attachedSheet != nil || window.sheetParent != nil { return false }
+        }
+
+        // ⌥1~⌥8: 샘플러 패드 1~8 (누르고 있어도 한 번만)
+        if mods.contains(.option) {
+            guard !mods.contains(.shift),
+                  let i = Self.padKeys.firstIndex(of: code),
+                  let sampler else { return false }
+            if !event.isARepeat { sampler.trigger(i) }
+            return true
         }
         guard let mixer else { return false }
         let shift = mods.contains(.shift)
@@ -220,7 +235,8 @@ struct ShortcutHelpView: View {
         ("크로스페이더 가운데로", "G"),
         ("크로스페이더 덱 B 쪽으로 한 칸", "H"),
         ("크로스페이더 끝까지 (A 쪽 / B 쪽)", "Shift + F / Shift + H"),
-        ("곡 목록 탭: 내 음악 · 유튜브 찾기 · 구할 곡 메모 · 자동 믹스", "⌘1 · ⌘2 · ⌘3 · ⌘4"),
+        ("샘플러 패드 1~8 치기 (곡 목록 위 패드 줄과 같은 순서)", "⌥1 ~ ⌥8"),
+        ("곡 목록 탭: 내 음악 · 유튜브 찾기 · 구할 곡 메모 · 자동 믹스 · 샘플러", "⌘1 ~ ⌘5"),
         ("이 안내 열기", "⌘/"),
     ]
 
@@ -234,7 +250,7 @@ struct ShortcutHelpView: View {
                     .keyboardShortcut(.cancelAction)
                     .buttonStyle(DJButtonStyle(small: true))
             }
-            Text("왼손은 덱 A, 오른손은 덱 B, 가운데 F·G·H 는 크로스페이더예요. 한글 입력 상태여도 똑같이 들어요. 검색 칸처럼 글을 쓰는 칸에 커서가 있으면 덱 단축키는 쉬어요(칸 밖을 한 번 누르면 다시 들어요).")
+            Text("왼손은 덱 A, 오른손은 덱 B, 가운데 F·G·H 는 크로스페이더, ⌥(option)+숫자는 효과음 패드예요. 한글 입력 상태여도 똑같이 들어요. 검색 칸처럼 글을 쓰는 칸에 커서가 있으면 덱·패드 단축키는 쉬어요(칸 밖을 한 번 누르면 다시 들어요).")
                 .font(.system(size: 12)).foregroundStyle(Theme.sub)
                 .fixedSize(horizontal: false, vertical: true)
 

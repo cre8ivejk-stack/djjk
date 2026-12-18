@@ -8,7 +8,7 @@ struct MixerView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Text("MIXER")
+            Text("믹서")
                 .font(.system(size: 10.5, weight: .bold)).tracking(2)
                 .foregroundStyle(Theme.sub)
             HStack(alignment: .top, spacing: 10) {

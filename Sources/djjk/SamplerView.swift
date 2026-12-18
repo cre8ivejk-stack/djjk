@@ -64,7 +64,7 @@ struct SamplerPadButton: View {
                 }
                 .onEnded { _ in pressed = false }
         )
-        .help(pad.problem ?? "누르면 \(pad.name) 소리가 나요. 오른쪽 클릭으로 내 파일 넣기·멈추기")
+        .help(pad.problem ?? "누르면 \(pad.name) 소리가 나요 (키보드 ⌥\(index + 1)). 오른쪽 클릭으로 내 파일 넣기·멈추기")
         .contextMenu {
             Button("멈추기") { sampler.stop(index) }
             Divider()
@@ -94,8 +94,14 @@ struct SamplerPadButton: View {
 
     private func assign(_ url: URL) {
         do { try sampler.assignFile(index, url: url) }
-        catch { errorText = error.localizedDescription }
+        catch { errorText = samplerErrorText(error) }
     }
+}
+
+/// 패드에 파일을 못 넣었을 때 보일 한국어 안내(시스템의 영어 오류 글은 보이지 않게)
+func samplerErrorText(_ error: Error) -> String {
+    if error is Sampler.SoundFileError { return error.localizedDescription }
+    return "이 파일은 소리 파일로 읽을 수 없어요. wav·mp3·m4a 파일을 넣어 주세요"
 }
 
 /// 곡 목록 위쪽에 늘 보이는 작은 패드 줄(어느 탭에서든 바로 누를 수 있게)
@@ -106,7 +112,7 @@ struct SamplerStrip: View {
         HStack(spacing: 3) {
             Image(systemName: "speaker.wave.2.fill")
                 .font(.system(size: 10)).foregroundStyle(Theme.sub)
-                .help("효과음 샘플러: 숫자 칸을 누르면 효과음이 믹스 위에 겹쳐 나요. '샘플러' 탭에서 바꿀 수 있어요")
+                .help("효과음 샘플러: 숫자 칸을 누르거나 키보드 ⌥(option)+1~8 을 누르면 효과음이 믹스 위에 겹쳐 나요. '샘플러' 탭에서 바꿀 수 있어요")
             ForEach(sampler.pads) { pad in
                 SamplerPadButton(sampler: sampler, index: pad.id, compact: true)
                     .frame(width: 24, height: 22)
@@ -131,7 +137,7 @@ struct SamplerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Text("패드를 누르면 효과음이 처음부터 나와요. 덱·크로스페이더와 상관없이 믹스 위에 겹쳐 나요. 소리 파일을 패드에 끌어다 놓거나 [내 파일]로 바꿀 수 있어요.")
+                Text("패드를 누르거나 키보드 ⌥(option)+1~8 을 누르면 효과음이 처음부터 나와요. 덱·크로스페이더와 상관없이 믹스 위에 겹쳐 나요. 소리 파일을 패드에 끌어다 놓거나 [내 파일]로 바꿀 수 있어요.")
                     .font(.system(size: 11)).foregroundStyle(Theme.sub)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
@@ -183,11 +189,11 @@ struct SamplerView: View {
                 .menuIndicator(.hidden)
                 .frame(width: 20)
             }
-            Text(pad.problem ?? String(format: "%.1f초", pad.duration))
+            Text(pad.problem == nil ? String(format: "%.1f초", pad.duration) : "파일 없음 · 기본음")
                 .font(.system(size: 9.5))
                 .foregroundStyle(pad.problem == nil ? Theme.sub : Theme.warn)
                 .lineLimit(1)
-                .help(pad.customPath ?? "앱이 만든 기본 효과음")
+                .help(pad.problem.map { "\($0)\n\(pad.customPath ?? "")" } ?? pad.customPath ?? "앱이 만든 기본 효과음")
         }
         .padding(6)
         .frame(maxWidth: .infinity)
@@ -228,7 +234,7 @@ struct SamplerView: View {
         catch {
             let alert = NSAlert()
             alert.messageText = "소리 파일을 넣지 못했어요"
-            alert.informativeText = error.localizedDescription
+            alert.informativeText = samplerErrorText(error)
             alert.runModal()
         }
     }

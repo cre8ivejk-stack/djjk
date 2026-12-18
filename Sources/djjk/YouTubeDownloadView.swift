@@ -51,7 +51,8 @@ struct YouTubeDownloadView: View {
 
             if downloader.tools == nil {
                 HStack {
-                    Text("받기 도구가 설치돼 있지 않아요. 터미널에서 brew install yt-dlp ffmpeg 를 실행한 뒤 [다시 확인]을 눌러 주세요.")
+                    Text("유튜브 받기 도구(yt-dlp·ffmpeg)가 아직 없어요. '터미널' 앱을 열어 brew install yt-dlp ffmpeg 를 붙여 넣고 Enter 를 누른 뒤, 끝나면 [다시 확인]을 눌러 주세요. (brew 가 없다는 글이 나오면 홈브루를 먼저 설치해야 해요)")
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(Theme.warn)
                     Button("다시 확인") { downloader.refreshTools() }.buttonStyle(DJButtonStyle(small: true))
                 }
@@ -107,14 +108,14 @@ struct YouTubeDownloadView: View {
                     ProgressView().controlSize(.mini)
                     Text("'\(q)' 찾는 중…").foregroundStyle(Theme.sub)
                     Spacer()
-                    Button("그만") { downloader.cancelSearch() }.buttonStyle(DJButtonStyle(small: true))
+                    Button("취소") { downloader.cancelSearch() }.buttonStyle(DJButtonStyle(small: true))
                 }
                 .font(.system(size: 11))
             }
         case .failed(let q, let msg):
             Section {
                 HStack {
-                    Text("'\(q)' 찾지 못했어요: \(msg)").font(.system(size: 11)).foregroundStyle(Theme.danger)
+                    Text("'\(q)' 찾지 못했어요: \(YouTubeDownloader.headline(of: msg))").font(.system(size: 11)).foregroundStyle(Theme.danger)
                         .lineLimit(2).help(msg)
                     Spacer()
                     Button("닫기") { downloader.cancelSearch() }.buttonStyle(DJButtonStyle(small: true))
@@ -254,7 +255,7 @@ private struct JobRow: View {
         case .done:
             Text("다 받았어요 · 곡 목록에 들어갔어요").font(.system(size: 11)).foregroundStyle(Theme.ok)
         case .failed(let msg):
-            Text("못 받았어요: \(msg)").font(.system(size: 11)).foregroundStyle(Theme.danger).lineLimit(2).help(msg)
+            Text("못 받았어요: \(YouTubeDownloader.headline(of: msg))").font(.system(size: 11)).foregroundStyle(Theme.danger).lineLimit(2).help(msg)
         case .cancelled:
             Text("취소했어요").font(.system(size: 11)).foregroundStyle(Theme.sub)
         }
