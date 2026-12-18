@@ -6,6 +6,7 @@ struct LibraryView: View {
     let library: Library
     let mixer: Mixer
     let downloader: YouTubeDownloader
+    let wishList: WishList
 
     enum Tab: String, CaseIterable, Identifiable {
         case mine = "내 음악", youtube = "유튜브 찾기", wishlist = "구할 곡 메모"
@@ -16,6 +17,8 @@ struct LibraryView: View {
     @State private var search = ""
     @State private var selection: Track.ID?
     @State private var sortOrder = [KeyPathComparator(\Track.title)]
+    /// 유튜브 찾기 탭의 입력 칸(구할 곡 메모에서 검색어를 넘겨 받는다)
+    @State private var youtubeInput = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -37,8 +40,9 @@ struct LibraryView: View {
 
             switch tab {
             case .mine: myMusic
-            case .youtube: YouTubeDownloadView(downloader: downloader, library: library, mixer: mixer)
-            case .wishlist: placeholder("구할 곡을 적어 두는 메모 칸이에요. 다음 단계에서 만들어요.")
+            case .youtube: YouTubeDownloadView(downloader: downloader, library: library, mixer: mixer,
+                                               input: $youtubeInput)
+            case .wishlist: WishListView(wishList: wishList, onSearchYouTube: searchYouTube)
             }
         }
         .padding(10)
@@ -124,10 +128,13 @@ struct LibraryView: View {
         return filtered.sorted(using: sortOrder)
     }
 
-    private func placeholder(_ text: String) -> some View {
-        Text(text)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    /// 구할 곡 메모 → 유튜브 찾기 탭으로 넘어가 그 검색어로 바로 찾는다(받기 도구가 없으면 칸에만 넣음)
+    private func searchYouTube(_ query: String) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        youtubeInput = q
+        tab = .youtube
+        if downloader.tools != nil { downloader.search(q) }
     }
 
     private var selectedTrack: Track? {

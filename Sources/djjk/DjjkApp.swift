@@ -8,6 +8,8 @@ struct DjjkApp: App {
     @State private var mixer: Mixer
     @State private var library: Library
     @State private var downloader = YouTubeDownloader()
+    /// 구할 곡 메모(~/Library/Application Support/djjk/wishlist.json)
+    @State private var wishList = WishList()
     /// 곡별 BPM·큐·핫큐·루프 저장소(~/Library/Application Support/djjk/tracks.json)
     private let memory: TrackMemory
 
@@ -20,7 +22,7 @@ struct DjjkApp: App {
 
     var body: some Scene {
         WindowGroup("djjk") {
-            ContentView(mixer: mixer, library: library, downloader: downloader)
+            ContentView(mixer: mixer, library: library, downloader: downloader, wishList: wishList)
                 .onAppear {
                     // 덱이 분석한 BPM(또는 ×2·÷2 로 고친 값)을 곡 목록에도 보인다
                     for deck in [mixer.deckA, mixer.deckB] {
@@ -58,6 +60,7 @@ struct ContentView: View {
     let mixer: Mixer
     let library: Library
     let downloader: YouTubeDownloader
+    let wishList: WishList
 
     var body: some View {
         VStack(spacing: 8) {
@@ -74,7 +77,7 @@ struct ContentView: View {
             }
             .frame(height: 350)
 
-            LibraryView(library: library, mixer: mixer, downloader: downloader)
+            LibraryView(library: library, mixer: mixer, downloader: downloader, wishList: wishList)
                 .frame(minHeight: 220)
         }
         .padding(10)

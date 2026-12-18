@@ -8,7 +8,8 @@ struct YouTubeDownloadView: View {
     let library: Library
     let mixer: Mixer
 
-    @State private var input = ""
+    /// 입력 칸(곡 목록이 들고 있어 구할 곡 메모에서 검색어를 넣어 줄 수 있다)
+    @Binding var input: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
