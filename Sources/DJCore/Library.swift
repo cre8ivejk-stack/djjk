@@ -97,43 +97,160 @@ public final class Library {
         return t
     }
 
-    /// 지난번에 고른 음악 폴더가 있으면 다시 읽는다.
+    /// 지난번에 고른 음악 폴더가 있으면 다시 읽는다(없어도 받은 곡 폴더는 읽는다).
     public func restoreLastFolder() {
-        guard let path = UserDefaults.standard.string(forKey: Self.folderKey) else { return }
-        let url = URL(fileURLWithPath: path, isDirectory: true)
-        if FileManager.default.fileExists(atPath: url.path) { scan(folder: url) }
+        if let path = UserDefaults.standard.string(forKey: Self.folderKey) {
+            let url = URL(fileURLWithPath: path, isDirectory: true)
+            if FileManager.default.fileExists(atPath: url.path) { scan(folder: url); return }
+        }
+        if downloadsFolderURL != nil { rescan() }
     }
 
     public func scan(folder: URL) {
         folderURL = folder
         UserDefaults.standard.set(folder.path, forKey: Self.folderKey)
+        rescan()
+    }
+
+    // MARK: 받은 곡 폴더 (유튜브에서 받은 곡이 들어오는 곳, 늘 함께 보이고 지켜봄)
+
+    public private(set) var downloadsFolderURL: URL?
+    @ObservationIgnored private var watcher: DispatchSourceFileSystemObject?
+    @ObservationIgnored private var watchRefreshPending = false
+
+    /// 받은 곡 폴더를 정하고 지켜보기 시작한다. 폴더가 없으면 만든다.
+    public func setDownloadsFolder(_ folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        downloadsFolderURL = folder
+        startWatching(folder)
+        rescan()
+    }
+
+    private func startWatching(_ folder: URL) {
+        watcher?.cancel()
+        watcher = nil
+        let fd = open(folder.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete],
+                                                            queue: .main)
+        src.setEventHandler { [weak self, weak src] in
+            let gone = src.map { !$0.data.intersection([.delete, .rename]).isEmpty } ?? false
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if gone, let f = self.downloadsFolderURL {
+                    // 폴더가 지워지거나 이름이 바뀌면 같은 자리에 다시 만들고 새로 지켜본다
+                    try? FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
+                    self.startWatching(f)
+                }
+                self.scheduleWatchRefresh()
+            }
+        }
+        src.setCancelHandler { close(fd) }
+        src.resume()
+        watcher = src
+    }
+
+    /// 폴더가 바뀌면 잠깐(0.5초) 모았다가 한 번에 반영한다
+    private func scheduleWatchRefresh() {
+        guard !watchRefreshPending else { return }
+        watchRefreshPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.watchRefreshPending = false
+                self?.refreshDownloads()
+            }
+        }
+    }
+
+    /// 받은 곡 폴더의 새 곡을 넣고, 없어진 곡을 뺀다(다른 곡의 분석·순서는 그대로)
+    /// 받은 곡 폴더는 맨 위 칸만 본다(파일 훑기는 뒤에서 해 화면을 막지 않음).
+    public func refreshDownloads() {
+        guard let folder = downloadsFolderURL, !isScanning else { return }
+        Task { [weak self] in
+            let found = await Task.detached(priority: .utility) {
+                Set(Library.findAudioFiles(in: folder, recursive: false).map(\.standardizedFileURL))
+            }.value
+            guard let self, !self.isScanning, self.downloadsFolderURL == folder else { return }
+            let dir = folder.standardizedFileURL
+            // 받은 곡 폴더(맨 위 칸)에서 사라진 곡 빼기
+            self.tracks.removeAll { t in
+                let p = t.url.standardizedFileURL
+                return p.deletingLastPathComponent() == dir && !found.contains(p)
+            }
+            for url in found.sorted(by: { $0.path < $1.path })
+            where !self.tracks.contains(where: { $0.url.standardizedFileURL == url }) {
+                self.addFile(url)
+            }
+        }
+    }
+
+    /// 곡 하나를 목록에 넣고(이미 있으면 그대로) 곡 정보를 읽어 채운다.
+    public func addFile(_ url: URL) {
+        let url = url.standardizedFileURL
+        guard Self.isAudioFile(url) else { return }
+        if !tracks.contains(where: { $0.url.standardizedFileURL == url }) {
+            tracks.append(withKnownAnalysis(Track(url: url, title: url.deletingPathExtension().lastPathComponent)))
+        }
+        Task { [weak self] in
+            let info = await Library.readInfo(url: url)
+            guard let self, let i = self.tracks.firstIndex(where: { $0.url.standardizedFileURL == url }) else { return }
+            if let t = info.title, !t.isEmpty { self.tracks[i].title = t }
+            if let a = info.artist { self.tracks[i].artist = a }
+            self.tracks[i].duration = info.duration
+        }
+    }
+
+    /// 곡 목록이 읽는 소리 파일인지(받는 중 파일은 숨김 임시 폴더에 있어 따로 거르지 않음)
+    public nonisolated static func isAudioFile(_ url: URL) -> Bool {
+        audioExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    /// 음악 폴더와 받은 곡 폴더를 다시 읽는다.
+    public func rescan() {
+        // (폴더, 하위 폴더까지 볼지): 음악 폴더는 하위까지, 받은 곡 폴더는 맨 위 칸만
+        let folders = [folderURL.map { ($0, true) }, downloadsFolderURL.map { ($0, false) }].compactMap { $0 }
+        guard !folders.isEmpty else { return }
         scanToken += 1
         let token = scanToken
         isScanning = true
         if isAnalyzingAll { stopAnalyzing() }
 
         Task { [weak self] in
-            let urls = await Task.detached(priority: .userInitiated) { Library.findAudioFiles(in: folder) }.value
+            let urls = await Task.detached(priority: .userInitiated) { () -> [URL] in
+                var seen = Set<URL>()
+                var all: [URL] = []
+                for (f, recursive) in folders {
+                    for u in Library.findAudioFiles(in: f, recursive: recursive) {
+                        let s = u.standardizedFileURL
+                        if seen.insert(s).inserted { all.append(s) }
+                    }
+                }
+                return all
+            }.value
             guard let self, self.scanToken == token else { return }
             self.tracks = urls.map { self.withKnownAnalysis(Track(url: $0, title: $0.deletingPathExtension().lastPathComponent)) }
             // 곡 정보(제목·아티스트·길이)를 하나씩 채운다
             for url in urls {
                 let info = await Library.readInfo(url: url)
-                guard self.scanToken == token,
-                      let i = self.tracks.firstIndex(where: { $0.id == url }) else { return }
+                guard self.scanToken == token else { return }
+                guard let i = self.tracks.firstIndex(where: { $0.id == url }) else { continue }
                 if let t = info.title, !t.isEmpty { self.tracks[i].title = t }
                 if let a = info.artist { self.tracks[i].artist = a }
                 self.tracks[i].duration = info.duration
             }
             self.isScanning = false
+            // 읽는 동안 받은 곡 폴더에 새로 들어온 곡도 넣는다
+            self.refreshDownloads()
         }
     }
 
-    public nonisolated static func findAudioFiles(in folder: URL) -> [URL] {
+    public nonisolated static func findAudioFiles(in folder: URL, recursive: Bool = true) -> [URL] {
+        var options: FileManager.DirectoryEnumerationOptions = [.skipsHiddenFiles, .skipsPackageDescendants]
+        if !recursive { options.insert(.skipsSubdirectoryDescendants) }
         guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey],
-                                                      options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
+                                                      options: options) else { return [] }
         var result: [URL] = []
-        for case let url as URL in e where audioExtensions.contains(url.pathExtension.lowercased()) {
+        for case let url as URL in e where isAudioFile(url) {
             result.append(url)
         }
         return result.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }

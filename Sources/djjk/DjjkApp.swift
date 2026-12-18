@@ -7,15 +7,24 @@ struct DjjkApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var mixer = Mixer()
     @State private var library = Library()
+    @State private var downloader = YouTubeDownloader()
 
     var body: some Scene {
         WindowGroup("djjk") {
-            ContentView(mixer: mixer, library: library)
+            ContentView(mixer: mixer, library: library, downloader: downloader)
                 .onAppear {
                     // 덱이 분석한 BPM(또는 ×2·÷2 로 고친 값)을 곡 목록에도 보인다
                     for deck in [mixer.deckA, mixer.deckB] {
                         deck.onBeatGridChanged = { [library] url, grid in library.record(grid, for: url) }
                     }
+                    // 유튜브에서 받은 곡은 받은 곡 폴더에 들어오고, 곡 목록이 그 폴더를 지켜본다
+                    downloader.onFinished = { [library] url in library.addFile(url) }
+                    // 앱을 끌 때 돌던 받기를 멈추고 임시 파일을 지운다
+                    NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                                           object: nil, queue: .main) { [downloader] _ in
+                        MainActor.assumeIsolated { downloader.cancelAll() }
+                    }
+                    library.setDownloadsFolder(downloader.folderURL)
                     library.restoreLastFolder()
                 }
         }
@@ -36,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct ContentView: View {
     let mixer: Mixer
     let library: Library
+    let downloader: YouTubeDownloader
 
     var body: some View {
         VStack(spacing: 8) {
@@ -52,7 +62,7 @@ struct ContentView: View {
             }
             .frame(height: 350)
 
-            LibraryView(library: library, mixer: mixer)
+            LibraryView(library: library, mixer: mixer, downloader: downloader)
                 .frame(minHeight: 220)
         }
         .padding(10)

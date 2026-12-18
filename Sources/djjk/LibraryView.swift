@@ -5,6 +5,7 @@ import DJCore
 struct LibraryView: View {
     let library: Library
     let mixer: Mixer
+    let downloader: YouTubeDownloader
 
     enum Tab: String, CaseIterable, Identifiable {
         case mine = "내 음악", youtube = "유튜브 찾기", wishlist = "구할 곡 메모"
@@ -36,7 +37,7 @@ struct LibraryView: View {
 
             switch tab {
             case .mine: myMusic
-            case .youtube: placeholder("유튜브에서 곡을 찾아 미리 듣는 칸이에요. 다음 단계에서 만들어요.")
+            case .youtube: YouTubeDownloadView(downloader: downloader, library: library, mixer: mixer)
             case .wishlist: placeholder("구할 곡을 적어 두는 메모 칸이에요. 다음 단계에서 만들어요.")
             }
         }
@@ -54,6 +55,10 @@ struct LibraryView: View {
                 Text("폴더").font(.caption).foregroundStyle(.secondary)
                 Text(library.folderURL?.lastPathComponent ?? "고른 폴더 없음")
                     .lineLimit(2)
+                if library.downloadsFolderURL != nil {
+                    Text("+ 받은 곡 폴더").font(.caption).foregroundStyle(.secondary)
+                        .help("유튜브 찾기 탭에서 받은 곡도 함께 보여요")
+                }
                 Text("\(library.tracks.count)곡" + (library.isScanning ? " · 읽는 중…" : ""))
                     .font(.caption).foregroundStyle(.secondary)
                 Button("음악 폴더 고르기…") { chooseFolder() }
@@ -103,7 +108,7 @@ struct LibraryView: View {
             }
             .overlay {
                 if library.tracks.isEmpty && !library.isScanning {
-                    Text("[음악 폴더 고르기…]를 눌러 내 음악 폴더를 골라 주세요.\n곡을 두 번 누르면 쉬고 있는 덱에 올라가요(오른쪽 클릭으로 덱 A·B 고르기).")
+                    Text("[음악 폴더 고르기…]를 눌러 내 음악 폴더를 고르거나, '유튜브 찾기' 탭에서 곡을 받아 주세요.\n곡을 두 번 누르면 쉬고 있는 덱에 올라가요(오른쪽 클릭으로 덱 A·B 고르기).")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                 }
