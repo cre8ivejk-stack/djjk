@@ -12,6 +12,10 @@ public struct SavedTrack: Codable, Equatable, Sendable {
     public var loop: SavedLoop?
     /// 루프 길이(박)
     public var loopBeats: Double?
+    /// 자동 믹스: 이 곡이 들어올 때 시작할 곳(초)
+    public var mixIn: Double?
+    /// 자동 믹스: 이 곡에서 다음 곡으로 넘기기 시작할 곳(초)
+    public var mixOut: Double?
 
     public init() {}
 

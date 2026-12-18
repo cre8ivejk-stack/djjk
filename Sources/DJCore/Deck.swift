@@ -90,6 +90,14 @@ public final class Deck {
     /// 실제로 나가는 소리 크기 = 볼륨 × 크로스페이더 몫
     public var outputGain: Float { channel.outputVolume }
 
+    /// 믹서 화면의 소리 크기 막대. startMetering() 을 불러야 움직인다
+    @ObservationIgnored public let meter = LevelMeter()
+
+    /// 볼륨·EQ 뒤에서 나가는 소리 크기 재기를 시작한다(앱 화면에서 한 번 부른다)
+    public func startMetering() {
+        meter.attach(to: eq)
+    }
+
     @ObservationIgnored private let player = AVAudioPlayerNode()
     /// 키락 끔: 속도와 음 높이가 함께 바뀜(레코드판처럼)
     @ObservationIgnored private let varispeed = AVAudioUnitVarispeed()

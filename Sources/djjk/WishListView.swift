@@ -19,14 +19,15 @@ struct WishListView: View {
             HStack(spacing: 6) {
                 TextField("제목 (꼭 적기)", text: $title)
                     .focused($titleFocused)
+                    .djField()
                     .frame(minWidth: 180)
-                TextField("아티스트", text: $artist).frame(width: 160)
-                TextField("메모 (어디서 들었는지 등)", text: $note)
+                TextField("아티스트", text: $artist).djField().frame(width: 160)
+                TextField("메모 (어디서 들었는지 등)", text: $note).djField()
                 Button("적기", action: add)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.a, minWidth: 54))
                     .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.plain)
             .onSubmit(add)
 
             List {
@@ -38,13 +39,12 @@ struct WishListView: View {
                             onDelete: { deleting = item })
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
+            .djListWell()
             .overlay {
                 if wishList.items.isEmpty {
                     Text("나중에 구하고 싶은 곡을 위 칸에 적고 [적기]를 누르세요. 앱을 꺼도 남아요.\n적어 둔 곡의 [유튜브에서 찾기]를 누르면 '유튜브 찾기' 탭에서 바로 찾아 줘요.")
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.sub)
                 }
             }
         }
@@ -84,27 +84,31 @@ private struct WishRow: View {
                 .help("구했으면 체크해 두세요")
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(item.title).lineLimit(1).strikethrough(item.found)
+                    Text(item.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text)
+                        .lineLimit(1).strikethrough(item.found)
                     if !item.artist.isEmpty {
-                        Text("· " + item.artist).lineLimit(1).foregroundStyle(.secondary)
+                        Text("· " + item.artist).font(.system(size: 12)).lineLimit(1).foregroundStyle(Theme.sub)
                     }
                     if item.found {
-                        Text("구했어요").font(.caption).foregroundStyle(.green)
+                        Text("구했어요")
+                            .font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.ok)
+                            .padding(.horizontal, 7).padding(.vertical, 1)
+                            .background(Capsule().fill(Theme.ok.opacity(0.14)))
                     }
                 }
                 if !item.note.isEmpty {
-                    Text(item.note).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(item.note)
+                    Text(item.note).font(.system(size: 11)).foregroundStyle(Theme.sub).lineLimit(1).help(item.note)
                 }
             }
             .opacity(item.found ? 0.6 : 1)
             Spacer()
             HStack(spacing: 4) {
                 Button("유튜브에서 찾기", action: onSearch)
+                    .buttonStyle(DJButtonStyle(small: true))
                     .help("'유튜브 찾기' 탭으로 넘어가 \(item.searchQuery) 로 찾아요")
-                Button("고치기", action: onEdit)
-                Button("지우기", action: onDelete)
+                Button("고치기", action: onEdit).buttonStyle(DJButtonStyle(small: true))
+                Button("지우기", action: onDelete).buttonStyle(DJButtonStyle(tint: Theme.danger, small: true))
             }
-            .controlSize(.small)
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())

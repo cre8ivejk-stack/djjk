@@ -14,42 +14,48 @@ struct YouTubeDownloadView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                TextField("검색어를 넣으면 결과 목록에서 골라 받고, 유튜브 주소를 넣으면 바로 받아요", text: $input)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(submit)
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.sub)
+                    TextField("검색어를 넣으면 결과 목록에서 골라 받고, 유튜브 주소를 넣으면 바로 받아요", text: $input)
+                        .textFieldStyle(.plain)
+                        .onSubmit(submit)
+                }
+                .djField()
                 Button(isAddress ? "받기" : "찾기", action: submit)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.a, minWidth: 54))
                     .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty || downloader.tools == nil)
             }
 
             HStack(spacing: 6) {
-                Text("받은 곡 폴더:").foregroundStyle(.secondary)
+                Text("받은 곡 폴더").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.sub)
                 Text(downloader.folderURL.path(percentEncoded: false))
+                    .font(.system(size: 11)).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.middle)
                     .help(downloader.folderURL.path(percentEncoded: false))
                 Button("Finder에서 보기") {
                     downloader.ensureFolder()
                     NSWorkspace.shared.open(downloader.folderURL)
                 }
+                .buttonStyle(DJButtonStyle(small: true))
                 Button("폴더 바꾸기…", action: chooseFolder)
+                    .buttonStyle(DJButtonStyle(small: true))
                     .disabled(downloader.isBusy)
                     .help(downloader.isBusy ? "받는 중에는 폴더를 바꿀 수 없어요" : "받은 곡을 둘 폴더를 골라요")
                 Spacer()
                 if downloader.jobs.contains(where: { !$0.isRunning }) {
                     Button("끝난 항목 지우기") { downloader.clearFinished() }
+                        .buttonStyle(DJButtonStyle(small: true))
                         .help("목록에서만 지워요. 받은 파일은 그대로 있어요")
                 }
             }
-            .font(.caption)
-            .controlSize(.small)
 
             if downloader.tools == nil {
                 HStack {
                     Text("받기 도구가 설치돼 있지 않아요. 터미널에서 brew install yt-dlp ffmpeg 를 실행한 뒤 [다시 확인]을 눌러 주세요.")
-                        .foregroundStyle(.orange)
-                    Button("다시 확인") { downloader.refreshTools() }.controlSize(.small)
+                        .foregroundStyle(Theme.warn)
+                    Button("다시 확인") { downloader.refreshTools() }.buttonStyle(DJButtonStyle(small: true))
                 }
-                .font(.caption)
+                .font(.system(size: 11))
             }
 
             List {
@@ -62,19 +68,18 @@ struct YouTubeDownloadView: View {
                     }
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
+            .djListWell()
             .overlay {
                 if downloader.jobs.isEmpty && downloader.searchState == .idle {
                     Text("검색어를 넣고 [찾기]를 누르면 결과가 여기 떠요. 마음에 드는 곡의 [받기]를 누르세요.\n받은 곡은 '내 음악' 탭 곡 목록에 바로 들어가고, 여기서 [덱 A]·[덱 B]로 바로 올릴 수도 있어요.")
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.sub)
                 }
             }
 
             Text("개인 연습용으로만 쓰세요. 받은 곡을 공연·배포에 쓰지 말고, 오래 쓸 곡은 정식으로 구매해 주세요. 유튜브 로그인 정보는 쓰지 않아요.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.sub)
         }
     }
 
@@ -100,24 +105,25 @@ struct YouTubeDownloadView: View {
             Section {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
-                    Text("'\(q)' 찾는 중…").foregroundStyle(.secondary)
+                    Text("'\(q)' 찾는 중…").foregroundStyle(Theme.sub)
                     Spacer()
-                    Button("그만") { downloader.cancelSearch() }.controlSize(.small)
+                    Button("그만") { downloader.cancelSearch() }.buttonStyle(DJButtonStyle(small: true))
                 }
-                .font(.caption)
+                .font(.system(size: 11))
             }
         case .failed(let q, let msg):
             Section {
                 HStack {
-                    Text("'\(q)' 찾지 못했어요: \(msg)").font(.caption).foregroundStyle(.red).lineLimit(2).help(msg)
+                    Text("'\(q)' 찾지 못했어요: \(msg)").font(.system(size: 11)).foregroundStyle(Theme.danger)
+                        .lineLimit(2).help(msg)
                     Spacer()
-                    Button("닫기") { downloader.cancelSearch() }.controlSize(.small)
+                    Button("닫기") { downloader.cancelSearch() }.buttonStyle(DJButtonStyle(small: true))
                 }
             }
         case .results(let q, let results):
             Section {
                 if results.isEmpty {
-                    Text("결과가 없어요. 다른 검색어로 찾아 보세요.").font(.caption).foregroundStyle(.secondary)
+                    Text("결과가 없어요. 다른 검색어로 찾아 보세요.").font(.system(size: 11)).foregroundStyle(Theme.sub)
                 }
                 ForEach(results) { r in
                     SearchResultRow(result: r, downloader: downloader)
@@ -125,9 +131,10 @@ struct YouTubeDownloadView: View {
             } header: {
                 HStack {
                     Text("'\(q)' 검색 결과 \(results.count)개 — 받을 곡의 [받기]를 누르세요")
+                        .font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.sub)
                     Spacer()
                     Button("결과 닫기") { downloader.cancelSearch() }
-                        .buttonStyle(.borderless).controlSize(.small)
+                        .buttonStyle(DJButtonStyle(small: true))
                 }
             }
         }
@@ -158,19 +165,21 @@ private struct SearchResultRow: View {
             AsyncImage(url: result.thumbnailURL) { image in
                 image.resizable().aspectRatio(contentMode: .fill)
             } placeholder: {
-                Color.secondary.opacity(0.15)
+                Theme.panelTop
             }
             .frame(width: 80, height: 45)
             .clipShape(RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.border))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(result.title).lineLimit(1).help(result.title)
+                Text(result.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text)
+                    .lineLimit(1).help(result.title)
                 HStack(spacing: 6) {
                     if let ch = result.channel { Text(ch).lineLimit(1) }
-                    if let d = result.duration { Text("· " + formatTime(d)).monospacedDigit() }
+                    if let d = result.duration { Text("· " + formatTime(d)).font(Theme.mono(11)) }
                     if let v = result.viewCount { Text("· 조회 " + Self.views(v)) }
                 }
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.system(size: 11)).foregroundStyle(Theme.sub)
             }
             Spacer()
             action
@@ -182,11 +191,10 @@ private struct SearchResultRow: View {
     private var action: some View {
         if let job = downloader.job(forVideo: result.id) {
             Text(job.state == .done ? "받았어요" : "받는 중…")
-                .font(.caption).foregroundStyle(job.state == .done ? .green : .secondary)
+                .font(.system(size: 11, weight: .semibold)).foregroundStyle(job.state == .done ? Theme.ok : Theme.sub)
         } else {
             Button("받기") { downloader.start(result) }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.a, small: true, minWidth: 48))
                 .disabled(downloader.tools == nil)
         }
     }
@@ -209,19 +217,20 @@ private struct JobRow: View {
     var body: some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(job.title ?? job.input).lineLimit(1)
+                Text(job.title ?? job.input).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text)
+                    .lineLimit(1)
                 statusLine
             }
             Spacer()
             if job.isRunning {
-                Button("취소") { downloader.cancel(job.id) }.controlSize(.small)
+                Button("취소") { downloader.cancel(job.id) }.buttonStyle(DJButtonStyle(small: true))
             } else if job.state == .done, let url = job.fileURL {
                 HStack(spacing: 4) {
-                    Button("덱 A") { load(url, into: mixer.deckA) }.tint(DeckColor.a)
-                    Button("덱 B") { load(url, into: mixer.deckB) }.tint(DeckColor.b)
+                    Button("덱 A") { load(url, into: mixer.deckA) }
+                        .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.a, small: true, minWidth: 48))
+                    Button("덱 B") { load(url, into: mixer.deckB) }
+                        .buttonStyle(DJButtonStyle(isOn: true, tint: DeckColor.b, small: true, minWidth: 48))
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
             }
         }
         .padding(.vertical, 2)
@@ -232,22 +241,22 @@ private struct JobRow: View {
         switch job.state {
         case .starting:
             HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("곡 찾는 중…") }
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.system(size: 11)).foregroundStyle(Theme.sub)
         case .downloading(let v):
             HStack(spacing: 6) {
-                ProgressView(value: v).frame(width: 160)
-                Text("받는 중 \(Int((v * 100).rounded()))%").monospacedDigit()
+                ProgressView(value: v).tint(DeckColor.a).frame(width: 160)
+                Text("받는 중 \(Int((v * 100).rounded()))%").font(Theme.mono(11))
             }
-            .font(.caption).foregroundStyle(.secondary)
+            .font(.system(size: 11)).foregroundStyle(Theme.sub)
         case .finishing:
             HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("소리 파일로 바꾸고 곡 정보 넣는 중…") }
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.system(size: 11)).foregroundStyle(Theme.sub)
         case .done:
-            Text("다 받았어요 · 곡 목록에 들어갔어요").font(.caption).foregroundStyle(.green)
+            Text("다 받았어요 · 곡 목록에 들어갔어요").font(.system(size: 11)).foregroundStyle(Theme.ok)
         case .failed(let msg):
-            Text("못 받았어요: \(msg)").font(.caption).foregroundStyle(.red).lineLimit(2).help(msg)
+            Text("못 받았어요: \(msg)").font(.system(size: 11)).foregroundStyle(Theme.danger).lineLimit(2).help(msg)
         case .cancelled:
-            Text("취소했어요").font(.caption).foregroundStyle(.secondary)
+            Text("취소했어요").font(.system(size: 11)).foregroundStyle(Theme.sub)
         }
     }
 

@@ -21,7 +21,7 @@ struct DjjkApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("djjk") {
+        WindowGroup("라노DJ") {
             ContentView(mixer: mixer, library: library, downloader: downloader, wishList: wishList)
                 .onAppear {
                     // 덱이 분석한 BPM(또는 ×2·÷2 로 고친 값)을 곡 목록에도 보인다
@@ -43,6 +43,12 @@ struct DjjkApp: App {
                 }
         }
         .defaultSize(width: 1200, height: 800)
+        .commands {
+            // 도움말 메뉴: 단축키 안내(⌘/ 는 KeyboardShortcuts 가 직접 받는다)
+            CommandGroup(replacing: .help) {
+                Button("라노DJ 키보드 단축키 (⌘/)") { KeyboardShortcuts.shared.showHelp = true }
+            }
+        }
     }
 }
 
@@ -64,25 +70,32 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 ZoomWaveformLane(deck: mixer.deckA, label: "덱 A", color: DeckColor.a)
                 ZoomWaveformLane(deck: mixer.deckB, label: "덱 B", color: DeckColor.b)
             }
-            .frame(height: 130)
+            .frame(height: 136)
 
             HStack(alignment: .top, spacing: 8) {
                 DeckView(label: "A", deck: mixer.deckA, mixer: mixer, color: DeckColor.a)
-                MixerView(mixer: mixer).frame(width: 220)
+                MixerView(mixer: mixer).frame(width: 236)
                 DeckView(label: "B", deck: mixer.deckB, mixer: mixer, color: DeckColor.b)
             }
-            .frame(height: 350)
+            .frame(height: 372)
 
             LibraryView(library: library, mixer: mixer, downloader: downloader, wishList: wishList)
                 .frame(minHeight: 220)
         }
-        .padding(10)
-        .frame(minWidth: 1100, minHeight: 750)
-        .background(Color(red: 0.10, green: 0.10, blue: 0.11))
+        .padding(8)
+        .frame(minWidth: 1100, minHeight: 760)
+        .background(Theme.background)
+        .tint(DeckColor.a)
         .preferredColorScheme(.dark)
+        .djKeyboardShortcuts(mixer: mixer)   // 키보드 단축키·[단축키] 안내 단추
+        .onAppear {
+            // 믹서의 소리 크기 막대를 움직인다
+            mixer.deckA.startMetering()
+            mixer.deckB.startMetering()
+        }
     }
 }
