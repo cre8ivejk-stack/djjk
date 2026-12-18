@@ -46,6 +46,23 @@ public final class Deck {
     /// 지금 템포가 반영된 BPM
     public var currentBPM: Double? { beatGrid.map { $0.bpm * playbackRate } }
 
+    // MARK: 큐·핫큐·루프
+
+    /// 큐 위치(초). [큐] 단추로 되돌아오는 곳
+    public private(set) var cuePoint: Double = 0
+    public static let hotCueCount = 4
+    /// 핫큐 4개(초). 비어 있으면 nil
+    public private(set) var hotCues: [Double?] = Array(repeating: nil, count: Deck.hotCueCount)
+    /// 지금 걸린 루프(초, 원래 곡 시간). 없으면 nil
+    public private(set) var loop: LoopRegion?
+    public var isLoopOn: Bool { loop != nil }
+    /// 루프 길이(박). 루프가 꺼져 있어도 다음에 켤 길이로 기억한다
+    public private(set) var loopBeats: Double = 4
+    public static let loopBeatChoices: [Double] = [1, 2, 4, 8, 16]
+    public static let loopBeatRange: ClosedRange<Double> = 0.125...32
+    /// 퀀타이즈: 켜면 큐·핫큐·루프 위치를 가장 가까운 박에 맞추고, 재생 중 핫큐로 뛸 때 박 위치를 지킨다
+    public var quantize = true
+
     /// 박자 격자를 찾거나 바꿨을 때 (곡 목록에 알려 주기용)
     @ObservationIgnored public var onBeatGridChanged: ((URL, BeatGrid) -> Void)?
     /// 템포나 박자 격자가 바뀌었을 때 (Mixer 가 싱크 따라가기에 씀)
@@ -75,13 +92,21 @@ public final class Deck {
     @ObservationIgnored private let channel = AVAudioMixerNode()
     @ObservationIgnored private let eq = AVAudioUnitEQ(numberOfBands: 3)
     @ObservationIgnored private var file: AVAudioFile?
+    @ObservationIgnored private lazy var feeder: PlaybackFeeder = {
+        let f = PlaybackFeeder(player: player)
+        f.onFinished = { [weak self] token in
+            Task { @MainActor in self?.playbackFinished(token: token) }
+        }
+        return f
+    }()
     @ObservationIgnored private var sampleRate: Double = 44_100
     /// 마지막으로 재생을 시작(또는 멈춤)한 위치(프레임)
     @ObservationIgnored private var startFrame: AVAudioFramePosition = 0
-    /// 재생 위치 계산 기준: 컴퓨터 시계 anchorHost 시각(= 엔진 시계 anchorClock)에 곡의 anchorFrame 위치였고,
+    /// 재생 위치 계산 기준: 컴퓨터 시계 anchorHost 시각(= 엔진 시계 anchorClock)에 재생기가 anchorL 만큼 흘려보냈고,
     /// 그 뒤로 anchorRate 배속. 엔진 시계(실제로 처리한 시간)로 세서 엔진이 잠깐 멈춰도 소리와 어긋나지 않는다.
+    /// 흘려보낸 양을 곡 위치로 바꾸는 것은 feeder 의 조각 기록으로 한다(루프로 되감아도 맞게).
     /// (키락 장치는 소리를 미리 당겨 가서 재생기 숫자로는 위치를 알 수 없어 이렇게 직접 센다)
-    @ObservationIgnored private var anchorFrame: Double = 0
+    @ObservationIgnored private var anchorL: Double = 0
     @ObservationIgnored private var anchorHost: UInt64 = 0
     @ObservationIgnored private var anchorClock: Double = 0
     /// 엔진 시계가 아직 안 돌 때 잡은 기준이면 false(그동안은 벽시계로 센다)
@@ -112,7 +137,7 @@ public final class Deck {
         // (시작 시각을 기다리는 중이면 기준은 그대로 두고 배속만 바꾼다)
         let now = mach_absolute_time()
         if isPlaying, now > anchorHost {
-            setAnchor(frame: frame(atHost: now), host: now)
+            setAnchor(l: playedL(atHost: now), host: now)
         }
         anchorRate = playbackRate
         let r = Float(playbackRate)
@@ -180,6 +205,7 @@ public final class Deck {
         do {
             let f = try AVAudioFile(forReading: url)
             file = f
+            feeder.setFile(f)
             sampleRate = f.processingFormat.sampleRate
             AudioEngine.shared.reconnect(player: player, varispeed: varispeed, timePitch: timePitch,
                                          channel: channel, format: f.processingFormat)
@@ -190,8 +216,11 @@ public final class Deck {
             startFrame = 0
             currentTime = 0
             errorMessage = nil
+            resetCues()
         } catch {
             file = nil
+            feeder.setFile(nil)
+            resetCues()
             fileURL = nil
             self.title = nil
             self.artist = nil
@@ -254,21 +283,169 @@ public final class Deck {
     /// 멈추고 곡 처음으로 돌아간다.
     public func stop() {
         stopPlayer()
+        exitLoopIfOutside(0)
         startFrame = 0
         currentTime = 0
     }
 
     /// 곡 안의 원하는 시각(초)으로 이동한다. 재생 중이면 그 자리부터 계속 재생.
+    /// 걸린 루프 밖으로 가면 루프는 풀린다.
     public func seek(to seconds: Double) {
         guard let file else { return }
         let clamped = min(max(0, seconds), duration)
         let frame = min(AVAudioFramePosition(clamped * sampleRate), file.length)
+        exitLoopIfOutside(Double(frame) / sampleRate)
         if isPlaying {
             start(fromFrame: frame, atHostTime: nil)
         } else {
             startFrame = frame
             currentTime = Double(frame) / sampleRate
         }
+    }
+
+    // MARK: 큐
+
+    /// [큐] 단추. 재생 중이면 큐 위치로 돌아가 멈추고, 멈춰 있으면 지금 자리를 큐 위치로 정한다
+    /// (퀀타이즈가 켜져 있으면 가장 가까운 박으로 맞추고 그 자리로 옮긴다).
+    public func cue() {
+        guard isLoaded else { return }
+        if isPlaying {
+            stopPlayer()
+            exitLoopIfOutside(cuePoint)
+            moveStopped(to: cuePoint)
+        } else {
+            let here = Double(startFrame) / sampleRate
+            cuePoint = snapToBeat(here)
+            moveStopped(to: cuePoint)
+        }
+    }
+
+    // MARK: 핫큐
+
+    /// 지금 자리를 핫큐 index 에 저장한다(퀀타이즈면 가장 가까운 박으로).
+    public func setHotCue(_ index: Int) {
+        guard isLoaded, hotCues.indices.contains(index) else { return }
+        hotCues[index] = snapToBeat(preciseTime)
+    }
+
+    public func clearHotCue(_ index: Int) {
+        guard hotCues.indices.contains(index) else { return }
+        hotCues[index] = nil
+    }
+
+    /// 곡의 seconds 위치로 뛴다. 재생 중이고 퀀타이즈가 켜져 있으면 박 안의 위치(위상)를 그대로 지켜서
+    /// 싱크 맞춘 다른 덱과 박이 어긋나지 않게 한다. 멈춰 있으면 그 자리로 옮기기만 한다.
+    public func jump(to seconds: Double) {
+        guard let file else { return }
+        guard isPlaying else { seek(to: seconds); return }
+        let host = mach_absolute_time() + AVAudioTime.hostTime(forSeconds: Deck.startLead)
+        var target = seconds
+        if quantize, let g = beatGrid {
+            var d = g.phase(at: position(atHostTime: host)) - g.phase(at: seconds)
+            d -= d.rounded()
+            target += d * g.beatLength
+            if target < 0 { target += g.beatLength }
+        }
+        target = min(max(0, target), duration)
+        exitLoopIfOutside(target)
+        start(fromFrame: min(AVAudioFramePosition(target * sampleRate), file.length), atHostTime: host)
+    }
+
+    // MARK: 루프
+
+    /// 박 수에 맞는 루프 단추: 루프가 꺼져 있으면 그 길이로 켜고, 같은 길이로 켜져 있으면 끄고,
+    /// 다른 길이로 켜져 있으면 길이만 바꾼다.
+    public func beatLoop(_ beats: Double) {
+        if let loop, abs(loop.beats - beats) < 1e-9 { exitLoop() } else { setLoop(beats: beats) }
+    }
+
+    /// 루프 켜기·끄기(지금 정해 둔 길이로)
+    public func toggleLoop() {
+        isLoopOn ? exitLoop() : setLoop(beats: loopBeats)
+    }
+
+    public func halveLoop() { setLoopLength(loopBeats / 2) }
+    public func doubleLoop() { setLoopLength(loopBeats * 2) }
+
+    /// 루프를 푼다. 소리는 끊기지 않고 그대로 앞으로 이어진다.
+    public func exitLoop() {
+        guard loop != nil else { return }
+        loop = nil
+        feeder.setLoop(nil, seamless: false)
+    }
+
+    /// 루프 길이만 바꾼다(켜져 있으면 시작은 그대로 두고 끝을 옮김).
+    private func setLoopLength(_ beats: Double) {
+        let b = min(max(beats, Deck.loopBeatRange.lowerBound), Deck.loopBeatRange.upperBound)
+        if isLoopOn { setLoop(beats: b) } else { loopBeats = b }
+    }
+
+    /// beats 박 길이의 루프를 건다. 이미 걸려 있으면 시작은 두고 길이만 바꾸고,
+    /// 새로 걸 때는 지금 자리 바로 앞의 박(퀀타이즈 켬)에서 시작한다.
+    public func setLoop(beats: Double) {
+        guard let file, duration > 0 else { return }
+        let b = min(max(beats, Deck.loopBeatRange.lowerBound), Deck.loopBeatRange.upperBound)
+        let beatLen = beatGrid?.beatLength ?? 0.5     // 박자를 모르면 120 BPM 으로 본다
+        let len = b * beatLen
+        let host = mach_absolute_time() + AVAudioTime.hostTime(forSeconds: Deck.startLead)
+        let now = position(atHostTime: host)
+
+        let start: Double
+        if let current = loop {
+            start = current.start
+        } else if quantize, let g = beatGrid {
+            var s = g.firstBeat + ((now - g.firstBeat) / beatLen).rounded(.down) * beatLen
+            if len < beatLen { s += ((now - s) / len).rounded(.down) * len }   // 한 박보다 짧으면 잘게 나눈 칸에 맞춤
+            start = max(0, s)
+        } else {
+            start = now
+        }
+        let end = min(start + len, duration)
+        guard end - start > 0.005 else { return }
+        let region = LoopRegion(start: start, end: end, beats: b)
+        let wasOn = loop != nil
+        loop = region
+        loopBeats = b
+        let fl = PlaybackFeeder.Loop(start: AVAudioFramePosition(start * sampleRate),
+                                     end: min(AVAudioFramePosition(end * sampleRate), file.length))
+
+        if !isPlaying {
+            feeder.setLoop(fl, seamless: false)
+            // 멈춘 자리가 새 루프 끝보다 뒤면 루프 안으로 접어 넣는다
+            let here = Double(startFrame) / sampleRate
+            if here >= end { moveStopped(to: region.wrap(here)) }
+            return
+        }
+        if wasOn || feeder.setLoop(fl, seamless: true) { return }
+        // 루프 끝이 이미 재생기에 넣어 둔 소리보다 앞이면(아주 짧은 루프 등) 그 시각부터 새로 넣는다
+        feeder.setLoop(fl, seamless: false)
+        play(from: region.wrap(now), atHostTime: host)
+    }
+
+    /// 루프 밖으로 가면 루프를 푼다
+    private func exitLoopIfOutside(_ seconds: Double) {
+        if let loop, !(seconds >= loop.start - 0.001 && seconds < loop.end) { exitLoop() }
+    }
+
+    private func resetCues() {
+        cuePoint = 0
+        hotCues = Array(repeating: nil, count: Deck.hotCueCount)
+        loop = nil
+        feeder.setLoop(nil, seamless: false)
+    }
+
+    /// 멈춘 상태에서 위치만 옮긴다
+    private func moveStopped(to seconds: Double) {
+        let frame = min(AVAudioFramePosition(min(max(0, seconds), duration) * sampleRate), file?.length ?? 0)
+        startFrame = frame
+        currentTime = Double(frame) / sampleRate
+    }
+
+    /// 퀀타이즈가 켜져 있고 박자를 알면 가장 가까운 박으로
+    func snapToBeat(_ seconds: Double) -> Double {
+        guard quantize, let g = beatGrid else { return seconds }
+        let s = g.firstBeat + ((seconds - g.firstBeat) / g.beatLength).rounded() * g.beatLength
+        return min(max(0, s), duration)
     }
 
     // MARK: 정확한 시각 다루기 (싱크용)
@@ -290,7 +467,7 @@ public final class Deck {
     func rendererPosition() -> Double? {
         guard isPlaying, let nodeTime = player.lastRenderTime,
               let playerTime = player.playerTime(forNodeTime: nodeTime) else { return nil }
-        return Double(startFrame + max(0, playerTime.sampleTime)) / sampleRate
+        return feeder.frame(forL: Double(max(0, playerTime.sampleTime))) / sampleRate
     }
 
     /// frame 위치부터 host 시각(없으면 조금 뒤)에 재생을 시작하고 위치 계산 기준을 잡는다.
@@ -314,14 +491,14 @@ public final class Deck {
             player.play(at: AVAudioTime(hostTime: at))
             anchorFromRenderer = false
         }
-        setAnchor(frame: Double(frame), host: at)
+        setAnchor(l: 0, host: at)
         anchorRate = playbackRate
         isPlaying = true
         startTimer()
     }
 
-    private func setAnchor(frame: Double, host: UInt64) {
-        anchorFrame = frame
+    private func setAnchor(l: Double, host: UInt64) {
+        anchorL = l
         anchorHost = host
         if let c = AudioEngine.shared.renderedSeconds(atHost: host) {
             anchorClock = c
@@ -337,41 +514,39 @@ public final class Deck {
         if anchorFromRenderer {
             guard let nodeTime = player.lastRenderTime, nodeTime.isHostTimeValid,
                   let playerTime = player.playerTime(forNodeTime: nodeTime), playerTime.sampleTime > 0 else { return }
-            setAnchor(frame: Double(startFrame + playerTime.sampleTime), host: nodeTime.hostTime)
+            setAnchor(l: Double(playerTime.sampleTime), host: nodeTime.hostTime)
             anchorRate = playbackRate
             anchorFromRenderer = false
         } else if !anchorOnEngineClock {
             let now = mach_absolute_time()
             guard now >= anchorHost else { return }
-            setAnchor(frame: frame(atHost: now), host: now)
+            setAnchor(l: playedL(atHost: now), host: now)
         }
     }
 
-    /// 기준(anchor)으로 셈한 host 시각의 위치(프레임). 시작 전이면 시작 위치.
-    private func frame(atHost host: UInt64) -> Double {
+    /// 기준(anchor)으로 셈한 host 시각까지 재생기가 흘려보낸 양(프레임). 시작 전이면 0 쪽.
+    private func playedL(atHost host: UInt64) -> Double {
         let dt: Double
         if anchorOnEngineClock, let c = AudioEngine.shared.renderedSeconds(atHost: host) {
             dt = c - anchorClock
         } else {
             dt = AVAudioTime.seconds(forHostTime: host) - AVAudioTime.seconds(forHostTime: anchorHost)
         }
-        let f = anchorFrame + max(0, dt) * sampleRate * anchorRate
-        return min(f, Double(file?.length ?? 0))
+        return anchorL + max(0, dt) * sampleRate * anchorRate
+    }
+
+    /// host 시각의 곡 위치(프레임). 루프로 되감은 것까지 반영한다.
+    private func frame(atHost host: UInt64) -> Double {
+        min(feeder.frame(forL: playedL(atHost: host)), Double(file?.length ?? 0))
     }
 
     // MARK: 내부
 
     private func schedule(from frame: AVAudioFramePosition) {
-        guard let file else { return }
-        scheduleToken += 1
-        let token = scheduleToken
+        guard file != nil else { return }
+        feeder.invalidate()
         player.stop()
-        let remaining = file.length - frame
-        guard remaining > 0 else { return }
-        player.scheduleSegment(file, startingFrame: frame, frameCount: AVAudioFrameCount(remaining),
-                               at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            Task { @MainActor in self?.playbackFinished(token: token) }
-        }
+        scheduleToken = feeder.reset(from: frame)
     }
 
     private func playbackFinished(token: Int) {
@@ -382,7 +557,7 @@ public final class Deck {
     }
 
     private func stopPlayer() {
-        scheduleToken += 1
+        feeder.invalidate()
         player.stop()
         isPlaying = false
         timer?.invalidate()
@@ -405,5 +580,20 @@ public final class Deck {
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+    }
+}
+
+/// 걸린 루프 구간(초, 원래 곡 시간)
+public struct LoopRegion: Equatable, Sendable {
+    public var start: Double
+    public var end: Double
+    /// 길이(박)
+    public var beats: Double
+    public var length: Double { end - start }
+
+    /// 루프 끝을 넘은 시각을 루프 안으로 접어 넣는다
+    public func wrap(_ t: Double) -> Double {
+        guard t >= end, length > 0 else { return t }
+        return start + (t - start).truncatingRemainder(dividingBy: length)
     }
 }

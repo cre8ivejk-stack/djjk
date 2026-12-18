@@ -7,6 +7,57 @@ enum DeckColor {
     static let b = Color(red: 1.0, green: 0.54, blue: 0.25)
 }
 
+/// 핫큐 1~4 색 (분홍·초록·보라·하늘)
+enum HotCueColor {
+    static let all: [Color] = [
+        Color(red: 1.0, green: 0.30, blue: 0.45),
+        Color(red: 0.30, green: 0.85, blue: 0.40),
+        Color(red: 0.68, green: 0.45, blue: 1.0),
+        Color(red: 0.20, green: 0.85, blue: 0.90),
+    ]
+    static func of(_ i: Int) -> Color { all[i % all.count] }
+}
+
+/// 큐 위치(노랑)·루프(연두) 색
+enum CueColor { static let main = Color(red: 1.0, green: 0.85, blue: 0.2) }
+enum LoopColor { static let on = Color(red: 0.55, green: 0.85, blue: 0.25) }
+
+/// 파형 위에 루프 구간·큐·핫큐 표시를 그린다. toX 는 곡 시각(초)을 가로 위치로 바꾸는 함수(화면 밖이면 nil)
+@MainActor
+private func drawMarkers(ctx: GraphicsContext, size: CGSize, deck: Deck, labels: Bool,
+                         toX: (Double) -> CGFloat?) {
+    if let loop = deck.loop {
+        let x0 = toX(loop.start) ?? (loop.start < deck.currentTime ? 0 : size.width)
+        let x1 = toX(loop.end) ?? (loop.end > deck.currentTime ? size.width : 0)
+        if x1 > x0 {
+            ctx.fill(Path(CGRect(x: x0, y: 0, width: x1 - x0, height: size.height)),
+                     with: .color(LoopColor.on.opacity(0.22)))
+            for x in [x0, x1] {
+                ctx.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: size.height)), with: .color(LoopColor.on))
+            }
+        }
+    }
+    if deck.isLoaded, let x = toX(deck.cuePoint) {
+        ctx.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: size.height)), with: .color(CueColor.main.opacity(0.9)))
+        var tri = Path()
+        tri.move(to: CGPoint(x: x - 5, y: size.height)); tri.addLine(to: CGPoint(x: x + 5, y: size.height))
+        tri.addLine(to: CGPoint(x: x, y: size.height - 7)); tri.closeSubpath()
+        ctx.fill(tri, with: .color(CueColor.main))
+    }
+    for (i, cue) in deck.hotCues.enumerated() {
+        guard let cue, let x = toX(cue) else { continue }
+        let c = HotCueColor.of(i)
+        ctx.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: size.height)), with: .color(c))
+        if labels {
+            ctx.fill(Path(roundedRect: CGRect(x: x, y: 0, width: 14, height: 14), cornerRadius: 3), with: .color(c))
+            ctx.draw(Text("\(i + 1)").font(.system(size: 10, weight: .bold)).foregroundColor(.black),
+                     at: CGPoint(x: x + 7, y: 7))
+        } else {
+            ctx.fill(Path(CGRect(x: x - 3, y: 0, width: 6, height: 5)), with: .color(c))
+        }
+    }
+}
+
 /// 맨 위 확대 파형 한 줄: 지금 재생 위치를 가운데 두고 앞뒤 몇 초를 보여 준다.
 struct ZoomWaveformLane: View {
     let deck: Deck?
@@ -24,6 +75,11 @@ struct ZoomWaveformLane: View {
                     drawZoom(ctx: ctx, size: size, waveform: wf, center: deck.currentTime, window: window)
                     if let grid = deck.beatGrid {
                         drawBeats(ctx: ctx, size: size, grid: grid, center: deck.currentTime, window: window)
+                    }
+                    let start = deck.currentTime - window / 2
+                    drawMarkers(ctx: ctx, size: size, deck: deck, labels: true) { t in
+                        let x = CGFloat((t - start) / window) * size.width
+                        return (x >= -2 && x <= size.width + 2) ? x : nil
                     }
                 }
             }
@@ -91,6 +147,10 @@ struct OverviewWaveform: View {
                 if let wf = deck.waveform {
                     Canvas { ctx, size in
                         drawOverview(ctx: ctx, size: size, waveform: wf)
+                        let d = deck.duration
+                        drawMarkers(ctx: ctx, size: size, deck: deck, labels: false) { t in
+                            d > 0 ? CGFloat(t / d) * size.width : nil
+                        }
                     }
                 } else {
                     Text(deck.isAnalyzing ? "파형 만드는 중…" : (deck.isLoaded ? "" : "전체 파형 (곡을 올리면 보여요)"))

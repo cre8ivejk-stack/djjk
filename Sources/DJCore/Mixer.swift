@@ -54,6 +54,19 @@ public final class Mixer {
         deck.play()
     }
 
+    /// 핫큐 단추. 비어 있으면 지금 자리를 저장하고, 저장돼 있으면 그곳으로 뛴다
+    /// (재생 중이면 계속 재생, 멈춰 있으면 그곳부터 재생 — 싱크가 켜져 있으면 다른 덱과 박을 맞춰 시작).
+    public func hotCue(_ deck: Deck, _ index: Int) {
+        guard deck.isLoaded, deck.hotCues.indices.contains(index) else { return }
+        guard let t = deck.hotCues[index] else { deck.setHotCue(index); return }
+        if deck.isPlaying {
+            deck.jump(to: t)
+        } else {
+            deck.seek(to: t)
+            togglePlay(deck)
+        }
+    }
+
     /// 따라갈 템포(%) 계산. 반·두 배 템포 곡이면(예: 87 ↔ 174) 가까운 쪽에 맞춘다. 못 맞추면 nil.
     public nonisolated static func syncTempoPercent(followerBPM: Double, leaderCurrentBPM: Double) -> Double? {
         guard followerBPM > 0, leaderCurrentBPM > 0 else { return nil }

@@ -52,9 +52,13 @@ struct DeckView: View {
                     Label("정지", systemImage: "stop.fill")
                 }
                 .disabled(!deck.isLoaded)
-                Button("큐") {}
-                    .disabled(true)
-                    .help("다음 단계에서 들어가요")
+                Button {
+                    deck.cue()
+                } label: {
+                    Text("큐").frame(minWidth: 24)
+                }
+                .disabled(!deck.isLoaded)
+                .help("재생 중에 누르면 큐 위치로 돌아가 멈춰요. 멈춰 있을 때 누르면 그 자리가 큐 위치가 돼요")
                 toggleButton("싱크", isOn: deck.isSyncOn) { mixer.toggleSync(deck) }
                     .disabled(!canSync && !deck.isSyncOn)
                     .help(canSync || deck.isSyncOn
@@ -62,20 +66,33 @@ struct DeckView: View {
                           : "두 덱 모두 곡을 올리고 BPM 분석이 끝나야 쓸 수 있어요")
                 toggleButton("키락", isOn: deck.keyLock) { deck.keyLock.toggle() }
                     .help("켜면 템포를 바꿔도 음 높이가 그대로예요")
+                toggleButton("Q", isOn: deck.quantize) { deck.quantize.toggle() }
+                    .help("퀀타이즈: 켜면 큐·핫큐·루프를 가장 가까운 박에 맞추고, 핫큐로 뛰어도 박이 어긋나지 않아요")
             }
 
             HStack(spacing: 6) {
                 Text("핫큐").font(.caption).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
-                ForEach(1...4, id: \.self) { n in Button("\(n)") {}.frame(width: 34) }
-                Spacer().frame(width: 10)
-                Text("루프").font(.caption).foregroundStyle(.secondary)
-                Button("4박") {}
-                Button("8박") {}
-                Button("끄기") {}
+                ForEach(0..<Deck.hotCueCount, id: \.self) { i in hotCueButton(i) }
             }
             .controlSize(.small)
-            .disabled(true)
-            .help("다음 단계에서 들어가요")
+            .disabled(!deck.isLoaded)
+
+            HStack(spacing: 4) {
+                Text("루프").font(.caption).foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
+                ForEach(Deck.loopBeatChoices, id: \.self) { b in
+                    let on = deck.loop.map { abs($0.beats - b) < 1e-9 } ?? false
+                    toggleButton(beatLabel(b), isOn: on, tint: LoopColor.on) { deck.beatLoop(b) }
+                        .help("\(beatLabel(b))박 루프. 다시 누르면 풀려요")
+                }
+                Button("÷2") { deck.halveLoop() }.help("루프 길이를 반으로")
+                Button("×2") { deck.doubleLoop() }.help("루프 길이를 두 배로")
+                toggleButton(deck.isLoopOn ? "루프 끄기" : "\(beatLabel(deck.loopBeats))박 루프",
+                             isOn: deck.isLoopOn, tint: LoopColor.on) { deck.toggleLoop() }
+                    .help(deck.isLoopOn ? "루프를 풀고 그대로 이어서 재생해요"
+                                        : "지금 자리 바로 앞 박부터 \(beatLabel(deck.loopBeats))박을 되풀이해요")
+            }
+            .controlSize(.small)
+            .disabled(!deck.isLoaded)
 
             HStack(spacing: 6) {
                 Text("템포").font(.caption).foregroundStyle(.secondary)
@@ -153,12 +170,39 @@ struct DeckView: View {
 
     /// 켜짐/꺼짐이 보이는 단추
     @ViewBuilder
-    private func toggleButton(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+    private func toggleButton(_ title: String, isOn: Bool, tint: Color? = nil, action: @escaping () -> Void) -> some View {
         if isOn {
-            Button(title, action: action).buttonStyle(.borderedProminent).tint(color)
+            Button(title, action: action).buttonStyle(.borderedProminent).tint(tint ?? color)
         } else {
             Button(title, action: action)
         }
+    }
+
+    /// 핫큐 단추: 비어 있으면 회색, 저장돼 있으면 핫큐 색. Shift 를 누른 채 누르거나 오른쪽 클릭 메뉴로 지운다
+    @ViewBuilder
+    private func hotCueButton(_ i: Int) -> some View {
+        let isSet = deck.hotCues[i] != nil
+        let action = {
+            if NSEvent.modifierFlags.contains(.shift) { deck.clearHotCue(i) } else { mixer.hotCue(deck, i) }
+        }
+        Group {
+            if isSet {
+                Button(action: action) { Text("\(i + 1)").frame(width: 40) }
+                    .buttonStyle(.borderedProminent).tint(HotCueColor.of(i))
+            } else {
+                Button(action: action) { Text("\(i + 1)").frame(width: 40) }
+            }
+        }
+        .contextMenu {
+            Button("핫큐 \(i + 1) 지우기") { deck.clearHotCue(i) }.disabled(!isSet)
+        }
+        .help(isSet
+              ? "핫큐 \(i + 1) (\(formatTime(deck.hotCues[i]))): 누르면 그 자리로 가요. 지우려면 Shift 를 누른 채 누르거나 오른쪽 클릭"
+              : "핫큐 \(i + 1): 누르면 지금 자리를 저장해요")
+    }
+
+    private func beatLabel(_ b: Double) -> String {
+        b < 1 ? "1/\(Int((1 / b).rounded()))" : "\(Int(b))"
     }
 
     private func openFile() {

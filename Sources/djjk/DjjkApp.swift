@@ -50,13 +50,13 @@ struct ContentView: View {
                 MixerView(mixer: mixer).frame(width: 220)
                 DeckView(label: "B", deck: mixer.deckB, mixer: mixer, color: DeckColor.b)
             }
-            .frame(height: 320)
+            .frame(height: 350)
 
             LibraryView(library: library, mixer: mixer)
                 .frame(minHeight: 220)
         }
         .padding(10)
-        .frame(minWidth: 1100, minHeight: 720)
+        .frame(minWidth: 1100, minHeight: 750)
         .background(Color(red: 0.10, green: 0.10, blue: 0.11))
         .preferredColorScheme(.dark)
     }
