@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>djjk</string>
+	<key>CFBundleDisplayName</key>
+	<string>djjk</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.jk.djjk</string>
+	<key>CFBundleExecutable</key>
+	<string>djjk</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>데스크탑에 있는 음악 파일을 곡 목록에 불러오려고 해요.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>도큐멘트 폴더에 있는 음악 파일을 곡 목록에 불러오려고 해요.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>다운로드 폴더에 있는 음악 파일을 곡 목록에 불러오려고 해요.</string>
+</dict>
+</plist>

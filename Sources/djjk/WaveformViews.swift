@@ -1,0 +1,116 @@
+import SwiftUI
+import DJCore
+
+/// 덱 색깔 (A 파랑, B 주황)
+enum DeckColor {
+    static let a = Color(red: 0.25, green: 0.63, blue: 1.0)
+    static let b = Color(red: 1.0, green: 0.54, blue: 0.25)
+}
+
+/// 맨 위 확대 파형 한 줄: 지금 재생 위치를 가운데 두고 앞뒤 몇 초를 보여 준다.
+struct ZoomWaveformLane: View {
+    let deck: Deck?
+    let label: String
+    let color: Color
+    var windowSeconds: Double = 8
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.45))
+            if let deck, let wf = deck.waveform {
+                Canvas { ctx, size in
+                    drawZoom(ctx: ctx, size: size, waveform: wf, center: deck.currentTime)
+                }
+            }
+            // 가운데 세로선 = 지금 재생 위치
+            GeometryReader { geo in
+                Rectangle().fill(Color.white.opacity(0.9))
+                    .frame(width: 2)
+                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                    .frame(height: geo.size.height)
+            }
+            Text(statusText)
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 6).padding(.vertical, 3)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+
+    private var statusText: String {
+        guard let deck else { return "\(label) — 다음 단계에서 열려요" }
+        if !deck.isLoaded { return "\(label) — 곡을 올려 주세요" }
+        if deck.isAnalyzing { return "\(label) — 파형 만드는 중…" }
+        return "\(label)  \(deck.title ?? "")"
+    }
+
+    private func drawZoom(ctx: GraphicsContext, size: CGSize, waveform: Waveform, center: Double) {
+        let width = Int(size.width)
+        guard width > 0 else { return }
+        let start = center - windowSeconds / 2
+        let secPerPixel = windowSeconds / Double(width)
+        let mid = size.height / 2
+        var past = Path(), future = Path()
+        for x in 0..<width {
+            let t = start + Double(x) * secPerPixel
+            guard let p = waveform.peak(from: t, to: t + secPerPixel) else { continue }
+            let h = max(1, CGFloat(p) * (size.height / 2 - 2))
+            let r = CGRect(x: CGFloat(x), y: mid - h, width: 1, height: h * 2)
+            if t < center { past.addRect(r) } else { future.addRect(r) }
+        }
+        ctx.fill(past, with: .color(color.opacity(0.45)))
+        ctx.fill(future, with: .color(color))
+    }
+}
+
+/// 덱 안의 곡 전체 파형 한 줄. 누르거나 끌면 그 위치로 이동.
+struct OverviewWaveform: View {
+    let deck: Deck
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.45))
+                if let wf = deck.waveform {
+                    Canvas { ctx, size in
+                        drawOverview(ctx: ctx, size: size, waveform: wf)
+                    }
+                } else {
+                    Text(deck.isAnalyzing ? "파형 만드는 중…" : (deck.isLoaded ? "" : "전체 파형 (곡을 올리면 보여요)"))
+                        .font(.caption).foregroundStyle(.secondary).padding(.leading, 6)
+                }
+                if deck.duration > 0 {
+                    Rectangle().fill(Color.white)
+                        .frame(width: 2)
+                        .offset(x: CGFloat(deck.currentTime / deck.duration) * geo.size.width - 1)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                guard deck.duration > 0, geo.size.width > 0 else { return }
+                let fraction = min(max(0, v.location.x / geo.size.width), 1)
+                deck.seek(to: fraction * deck.duration)
+            })
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .help("누르면 그 위치로 이동해요")
+    }
+
+    private func drawOverview(ctx: GraphicsContext, size: CGSize, waveform: Waveform) {
+        let width = Int(size.width)
+        guard width > 0, waveform.duration > 0 else { return }
+        let secPerPixel = waveform.duration / Double(width)
+        let mid = size.height / 2
+        let playedX = deck.duration > 0 ? CGFloat(deck.currentTime / deck.duration) * size.width : 0
+        var played = Path(), rest = Path()
+        for x in 0..<width {
+            let t = Double(x) * secPerPixel
+            guard let p = waveform.peak(from: t, to: t + secPerPixel) else { continue }
+            let h = max(1, CGFloat(p) * (size.height / 2 - 1))
+            let r = CGRect(x: CGFloat(x), y: mid - h, width: 1, height: h * 2)
+            if CGFloat(x) < playedX { played.addRect(r) } else { rest.addRect(r) }
+        }
+        ctx.fill(played, with: .color(color.opacity(0.4)))
+        ctx.fill(rest, with: .color(color))
+    }
+}
