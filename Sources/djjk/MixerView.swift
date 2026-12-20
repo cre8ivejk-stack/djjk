@@ -36,6 +36,8 @@ struct MixerView: View {
                     .fixedSize()
                     .font(.system(size: 11, weight: .semibold))
                     .help("볼륨 % (왼쪽 덱 A · 오른쪽 덱 B)")
+                    SoundSafetyControls(mixer: mixer)
+                        .padding(.top, 6)
                 }
                 .padding(.top, 22)
                 EQColumn(deck: mixer.deckB, name: "B", color: DeckColor.b)
@@ -69,7 +71,7 @@ struct MixerView: View {
     }
 }
 
-/// 덱 하나의 EQ 손잡이 세 개
+/// 덱 하나의 EQ 손잡이 세 개 + 필터 손잡이 + 에코 단추
 private struct EQColumn: View {
     @Bindable var deck: Deck
     let name: String
@@ -81,7 +83,66 @@ private struct EQColumn: View {
             Knob(value: $deck.eqHigh, label: "고음", color: color)
             Knob(value: $deck.eqMid, label: "중음", color: color)
             Knob(value: $deck.eqLow, label: "저음", color: color)
+            Knob(value: $deck.filter, label: "필터", color: color, range: Deck.filterRange,
+                 valueText: Self.filterText, killable: false,
+                 helpText: "필터 · 왼쪽으로 돌리면 먹먹하게(고음부터 걷힘), 오른쪽으로 돌리면 가늘게(저음부터 걷힘). 위아래로 끌어서 조절, 두 번 누르면 가운데(그대로)")
+            Button("에코") { deck.isEchoOn.toggle() }
+                .buttonStyle(DJButtonStyle(isOn: deck.isEchoOn, tint: color, small: true, minWidth: 40))
+                .contextMenu {
+                    ForEach(Deck.echoBeatChoices, id: \.self) { b in
+                        Button((deck.echoBeats == b ? "✓ " : "    ") + "메아리 간격 \(Self.beatText(b))박") { deck.echoBeats = b }
+                    }
+                }
+                .help("에코(메아리) 켜기·끄기. 켜는 동안 소리가 박에 맞춰 되풀이되고, 끄면 남은 메아리가 자연스럽게 사라져요. 오른쪽 클릭으로 메아리 간격(지금 \(Self.beatText(deck.echoBeats))박)을 골라요")
         }
+    }
+
+    static func filterText(_ v: Float) -> String {
+        let p = Int((abs(v) * 100).rounded())
+        if p < 2 { return "그대로" }
+        return v < 0 ? "먹먹 \(p)%" : "가늘게 \(p)%"
+    }
+
+    static func beatText(_ b: Double) -> String {
+        switch b {
+        case 0.5: return "1/2"
+        case 0.75: return "3/4"
+        default: return "\(Int(b))"
+        }
+    }
+}
+
+/// 소리 크기 자동 맞추기 켜기·끄기와 소리 깨짐 막기(리미터) 표시
+private struct SoundSafetyControls: View {
+    @Bindable var mixer: Mixer
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Button(mixer.autoGainOn ? "자동 크기 켬" : "자동 크기 끔") { mixer.autoGainOn.toggle() }
+                .buttonStyle(DJButtonStyle(isOn: mixer.autoGainOn, tint: Theme.text, small: true, minWidth: 86))
+                .help("곡마다 소리 크기를 재서 비슷한 크기로 맞춰요. 지금 덱 A \(gainText(mixer.deckA)) · 덱 B \(gainText(mixer.deckB))")
+            TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { _ in
+                let over = mixer.limiterOn && mixer.masterMeter.wasOver()
+                Button {
+                    mixer.limiterOn.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle().fill(!mixer.limiterOn ? Theme.sub.opacity(0.4) : (over ? Color(hex: 0xFF4D4D) : Color(hex: 0x3DDC84)))
+                            .frame(width: 7, height: 7)
+                        Text(mixer.limiterOn ? "깨짐 막기" : "깨짐 막기 끔")
+                    }
+                }
+                .buttonStyle(DJButtonStyle(small: true, minWidth: 86))
+                .help(mixer.limiterOn
+                      ? "두 곡이 겹쳐 소리가 너무 커지면 순간적으로 눌러 찢어지지 않게 해요. 불이 빨개지면 지금 누르고 있는 거예요(볼륨을 조금 내리면 더 깨끗해요). 누르면 꺼요"
+                      : "소리 깨짐 막기가 꺼져 있어요. 누르면 켜요")
+            }
+        }
+    }
+
+    private func gainText(_ deck: Deck) -> String {
+        guard deck.loudness != nil else { return deck.isLoaded ? "재는 중" : "-" }
+        return String(format: "%+.1f dB", deck.autoGainDB)
     }
 }
 
@@ -139,13 +200,18 @@ private struct Knob: View {
     let label: String
     let color: Color
     var range: ClosedRange<Float> = Deck.eqRange
+    /// 돌리는 동안 보일 값 글(없으면 dB)
+    var valueText: ((Float) -> String)? = nil
+    /// 맨 아래가 "끔"(킬)인지
+    var killable = true
+    var helpText: String? = nil
 
     @State private var dragStart: Float?
 
     private var fraction: Double {
         Double((value - range.lowerBound) / (range.upperBound - range.lowerBound))
     }
-    /// 0 dB 자리(고리 시작점)
+    /// 0 자리(고리 시작점) — EQ 는 0 dB, 필터는 가운데
     private var zeroFraction: Double {
         Double((0 - range.lowerBound) / (range.upperBound - range.lowerBound))
     }
@@ -182,18 +248,19 @@ private struct Knob: View {
                 .onEnded { _ in dragStart = nil })
             .onTapGesture(count: 2) { value = 0 }
             // 돌리는 동안은 이름 자리에 지금 값(dB)을 보인다
-            Text(dragStart != nil ? valueText : label)
+            Text(dragStart != nil ? shownValue : label)
                 .font(.system(size: 11, weight: dragStart != nil ? .bold : .regular))
                 .monospacedDigit()
                 .foregroundStyle(isKilled ? Theme.remaining : (dragStart != nil ? Theme.text : Theme.sub))
         }
-        .help("\(label) \(valueText) · 위아래로 끌어서 조절, 두 번 누르면 가운데")
+        .help(helpText.map { "\($0) · 지금 \(shownValue)" } ?? "\(label) \(shownValue) · 위아래로 끌어서 조절, 두 번 누르면 가운데")
     }
 
-    private var isKilled: Bool { value <= range.lowerBound + 0.1 }
+    private var isKilled: Bool { killable && value <= range.lowerBound + 0.1 }
 
-    private var valueText: String {
+    private var shownValue: String {
         if isKilled { return "끔" }
+        if let valueText { return valueText(value) }
         return String(format: "%+.0f dB", value)
     }
 }

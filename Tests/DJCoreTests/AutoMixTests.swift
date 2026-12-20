@@ -97,10 +97,11 @@ import Testing
         let one = try makeBeatFile(bpm: 128, firstBeat: 0.10, seconds: 12)
         let two = try makeBeatFile(bpm: 92, firstBeat: 0.20, seconds: 12)
         let auto = AutoMix(mixer: mixer)
+        auto.bigGapStyle = .cut          // 예전 방식(마디 끝 바꿔 넣기)을 고른 경우
         auto.add([.init(url: one, title: "하나", artist: ""), .init(url: two, title: "둘", artist: "")])
         auto.start()
         try await wait({ a.beatGrid != nil && b.beatGrid != nil && a.waveform != nil }, seconds: 10)
-        let plan = AutoMix.plan(from: a, to: b, beats: 16)
+        let plan = AutoMix.plan(from: a, to: b, beats: 16, bigGap: .cut)
         #expect(!plan.synced && plan.kind == .cut)
         #expect(plan.length < 1.0, "나가는 곡은 2박(약 0.94초) 안에 빠짐: \(plan.length)")
         if let g = a.beatGrid {

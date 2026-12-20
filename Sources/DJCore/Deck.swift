@@ -62,6 +62,15 @@ public final class Deck {
 
     /// 재생 속도 배율(1 = 원래 속도)
     public var playbackRate: Double { 1 + tempoPercent / 100 }
+    /// 브레이크(턴테이블 세우기) 때 템포 위에 더 곱하는 속도(1 = 그대로). 자동 믹스가 쓴다.
+    /// 템포·BPM 표시·싱크에는 넣지 않고 실제 재생 속도와 위치 계산에만 넣는다.
+    var speedFactor: Double = 1 {
+        didSet { if speedFactor != oldValue { applyRate() } }
+    }
+    /// 실제로 소리가 흘러가는 속도(템포 × 브레이크)
+    var effectiveRate: Double { playbackRate * speedFactor }
+    /// 바리스피드 장치가 낼 수 있는 가장 느린 속도
+    static let minSpeedFactor = 0.25
     /// 원래 BPM
     public var bpm: Double? { beatGrid?.bpm }
     /// 지금 템포가 반영된 BPM
@@ -105,6 +114,45 @@ public final class Deck {
     public var eqHigh: Float = 0 { didSet { applyEQ() } }
     public static let eqRange: ClosedRange<Float> = -26...6
 
+    // MARK: 효과(필터·에코)
+
+    /// 필터 손잡이 -1…1. 가운데(0)는 그대로, 왼쪽으로 돌리면 고음부터 걷혀 먹먹하게(저역 통과),
+    /// 오른쪽으로 돌리면 저음부터 걷혀 가늘게(고역 통과).
+    public var filter: Float = 0 { didSet { applyFilter() } }
+    public static let filterRange: ClosedRange<Float> = -1...1
+
+    /// 에코(메아리) 켜기. 켜는 동안 덱 소리가 박 길이에 맞춰 되풀이되고, 끄면 남은 메아리가 자연스럽게 사라진다
+    public var isEchoOn = false { didSet { applyEcho() } }
+    /// 메아리 간격(박). 1/2·3/4·1 박
+    public var echoBeats: Double = 0.75 { didSet { applyEcho() } }
+    public static let echoBeatChoices: [Double] = [0.5, 0.75, 1]
+    /// 메아리가 되풀이될 때마다 남는 몫(%) — 클수록 오래 남는다
+    static let echoFeedback: Float = 55
+    /// 자동 믹스가 에코 아웃에 쓰는 보내기 양(0…1). 사용자가 켠 에코와 따로 다룬다
+    var echoSendLevel: Float = 0 { didSet { applyEcho() } }
+
+    // MARK: 곡마다 소리 크기 자동 맞추기
+
+    /// 켜면 곡마다 잰 소리 크기(LUFS)를 targetLoudness 에 맞춰 키우거나 줄인다(Mixer 가 두 덱을 함께 정함)
+    public var autoGainOn = true { didSet { applyAutoGain(ramp: true) } }
+    /// 이 곡의 소리 크기(LUFS). 파형 분석이 끝나거나 저장된 값이 있으면 채워진다
+    public private(set) var loudness: Double?
+    /// 지금 자동으로 더하거나 뺀 크기(dB). 꺼졌거나 모르면 0
+    public var autoGainDB: Float {
+        guard autoGainOn, let l = loudness else { return 0 }
+        return Deck.autoGain(forLoudness: l)
+    }
+    /// 맞출 크기(LUFS)
+    public static let targetLoudness = -12.0
+    /// 자동으로 키우는 최대(dB)·줄이는 최대(dB)
+    public static let autoGainRange: ClosedRange<Float> = -12...6
+
+    /// 이 크기(LUFS)의 곡에 더할 dB
+    public static func autoGain(forLoudness l: Double) -> Float {
+        guard l.isFinite else { return 0 }
+        return min(max(Float(targetLoudness - l), autoGainRange.lowerBound), autoGainRange.upperBound)
+    }
+
     /// 크로스페이더가 이 덱에 주는 몫 0…1 (Mixer 가 정한다)
     public internal(set) var crossfaderGain: Float = 1 { didSet { applyGain() } }
 
@@ -125,7 +173,14 @@ public final class Deck {
     /// 키락 켬: 음 높이는 두고 속도만 바꿈
     @ObservationIgnored let timePitch = AVAudioUnitTimePitch()   // 시험에서 나가는 소리를 엿듣는 데 씀
     @ObservationIgnored private let channel = AVAudioMixerNode()
-    @ObservationIgnored private let eq = AVAudioUnitEQ(numberOfBands: 3)
+    /// 0~2: 저음·중음·고음, 3~4: 필터 저역 통과(두 겹), 5~6: 필터 고역 통과(두 겹). 전체 크기(globalGain)는 자동 크기
+    @ObservationIgnored private let eq = AVAudioUnitEQ(numberOfBands: 7)
+    /// 시험에서 EQ·필터 뒤 소리를 엿듣는 데 씀
+    var eqNode: AVAudioNode { eq }
+    /// 에코로 보내는 양(곁가지). 0 이면 메아리에 새 소리가 안 들어가고 남은 메아리만 사라진다
+    @ObservationIgnored private let echoSend = AVAudioMixerNode()
+    @ObservationIgnored let echo = AVAudioUnitDelay()
+    @ObservationIgnored private var gainRampTask: Task<Void, Never>?
     @ObservationIgnored private var file: AVAudioFile?
     @ObservationIgnored private lazy var feeder: PlaybackFeeder = {
         let f = PlaybackFeeder(player: player)
@@ -159,10 +214,16 @@ public final class Deck {
     public init(name: String) {
         self.name = name
         setUpEQ()
+        echo.wetDryMix = 100          // 곁가지라 메아리만 낸다(원래 소리는 EQ 에서 바로 감)
+        echo.feedback = Deck.echoFeedback
+        echo.lowPassCutoff = 7_000    // 되풀이될수록 조금씩 먹먹해지게
+        echoSend.outputVolume = 0
         AudioEngine.shared.attachChannel(player: player, varispeed: varispeed, timePitch: timePitch,
-                                         channel: channel, eq: eq)
+                                         channel: channel, eq: eq, echoSend: echoSend, echo: echo)
         applyGain()
         applyRate()
+        applyFilter()
+        applyEcho()
         // 소리 엔진을 미리 켜 둔다. 막 켠 엔진은 정해 준 시각에 정확히 시작하지 않아서(싱크가 틀어짐)
         _ = try? AudioEngine.shared.startIfNeeded()
     }
@@ -174,11 +235,13 @@ public final class Deck {
         if isPlaying, now > anchorHost {
             setAnchor(l: playedL(atHost: now), host: now)
         }
-        anchorRate = playbackRate
-        let r = Float(playbackRate)
+        anchorRate = effectiveRate
+        let r = Float(effectiveRate)
+        defer { updateEchoTime() }
         if keyLock {
-            varispeed.rate = 1
-            timePitch.rate = r
+            // 키락은 템포에만. 브레이크 몫은 바리스피드로 보내 턴테이블처럼 음도 함께 내려가게
+            varispeed.rate = Float(speedFactor)
+            timePitch.rate = Float(playbackRate)
             timePitch.pitch = 0
             timePitch.bypass = false
         } else {
@@ -194,6 +257,7 @@ public final class Deck {
 
     private func setBeatGrid(_ grid: BeatGrid?) {
         beatGrid = grid
+        updateEchoTime()
         if let grid, let url = fileURL {
             memory?.update(url) { $0.setBeatGrid(grid) }
             onBeatGridChanged?(url, grid)
@@ -219,7 +283,69 @@ public final class Deck {
         high.filterType = .highShelf
         high.frequency = 4_000
         for b in eq.bands { b.gain = 0; b.bypass = false }
+        for i in 3...4 { eq.bands[i].filterType = .lowPass; eq.bands[i].frequency = 20_000; eq.bands[i].bypass = true }
+        for i in 5...6 { eq.bands[i].filterType = .highPass; eq.bands[i].frequency = 20; eq.bands[i].bypass = true }
         eq.globalGain = 0
+    }
+
+    /// 필터 손잡이 값 → (저역 통과 기준 주파수, 고역 통과 기준 주파수). 해당 없으면 nil.
+    /// 왼쪽 끝 약 180Hz(저음만 남음), 오른쪽 끝 약 7kHz(고음만 남음), 그 사이는 귀에 고르게 들리도록 로그 간격
+    public static func filterFrequencies(_ x: Float) -> (lowPass: Double?, highPass: Double?) {
+        let v = Double(min(max(x, -1), 1))
+        if abs(v) < 0.02 { return (nil, nil) }
+        if v < 0 { return (20_000 * pow(180.0 / 20_000, -v), nil) }
+        return (nil, 25 * pow(7_000.0 / 25, v))
+    }
+
+    private func applyFilter() {
+        let (lp, hp) = Deck.filterFrequencies(filter)
+        let nyquistSafe = AudioEngine.shared.busFormat.sampleRate * 0.45
+        for i in 3...4 {
+            eq.bands[i].bypass = lp == nil
+            if let lp { eq.bands[i].frequency = Float(min(lp, nyquistSafe)) }
+        }
+        for i in 5...6 {
+            eq.bands[i].bypass = hp == nil
+            if let hp { eq.bands[i].frequency = Float(min(hp, nyquistSafe)) }
+        }
+    }
+
+    /// 에코 보내기 양 = 사용자가 켠 에코(1) 또는 자동 믹스가 정한 양 중 큰 쪽
+    private func applyEcho() {
+        echoSend.outputVolume = isEchoOn ? 1 : min(max(echoSendLevel, 0), 1)
+        updateEchoTime()
+    }
+
+    /// 메아리 간격을 지금 빠르기의 박 길이에 맞춘다(BPM 을 모르면 120 BPM 으로 봄). 장치 한도 2초
+    private func updateEchoTime() {
+        let beat = 60 / (currentBPM ?? 120)
+        echo.delayTime = min(max(beat * echoBeats, 0.02), 2)
+    }
+
+    /// 메아리 간격을 정해 둔다(자동 믹스의 에코 아웃용)
+    func setEchoBeats(_ beats: Double) {
+        if echoBeats != beats { echoBeats = beats }
+    }
+
+    /// 자동 크기: EQ 의 전체 크기로 더하거나 뺀다. 재생 중 값이 바뀌면 0.3초 동안 천천히 옮긴다(툭 튀지 않게)
+    private func applyAutoGain(ramp: Bool) {
+        let target = autoGainDB
+        gainRampTask?.cancel()
+        let start = eq.globalGain
+        guard ramp, isPlaying, abs(target - start) > 0.1 else { eq.globalGain = target; return }
+        gainRampTask = Task { @MainActor [weak self] in
+            let steps = 15
+            for i in 1...steps {
+                try? await Task.sleep(for: .milliseconds(20))
+                guard let self, !Task.isCancelled else { return }
+                self.eq.globalGain = start + (target - start) * Float(i) / Float(steps)
+            }
+        }
+    }
+
+    private func setLoudness(_ l: Double?) {
+        loudness = l
+        applyAutoGain(ramp: true)
     }
 
     private func applyEQ() {
@@ -259,6 +385,8 @@ public final class Deck {
             errorMessage = nil
             resetCues()
             if let saved { restore(saved) }
+            // 저장해 둔 소리 크기가 있으면 바로 맞추고, 없으면 파형 분석이 끝날 때 맞춘다
+            setLoudness(saved?.loudness.flatMap { $0.isFinite ? $0 : nil })
         } catch {
             file = nil
             feeder.setFile(nil)
@@ -271,6 +399,7 @@ public final class Deck {
             waveform = nil
             beatGrid = nil
             isAnalyzingBPM = false
+            setLoudness(nil)
             errorMessage = "이 파일은 열 수 없어요: \(url.lastPathComponent)"
             onTempoInputsChanged?()
             return
@@ -279,6 +408,7 @@ public final class Deck {
         if let knownBeatGrid {
             beatGrid = knownBeatGrid
             isAnalyzingBPM = false
+            updateEchoTime()
             onTempoInputsChanged?()
         } else {
             beatGrid = nil
@@ -299,6 +429,10 @@ public final class Deck {
             guard let self, self.loadToken == token else { return }
             self.waveform = result
             self.isAnalyzing = false
+            if let l = result?.loudness {
+                if self.loudness.map({ abs($0 - l) > 0.05 }) ?? true { self.setLoudness(l) }
+                self.memory?.update(url) { $0.loudness = l }
+            }
         }
     }
 
@@ -612,7 +746,7 @@ public final class Deck {
             anchorFromRenderer = false
         }
         setAnchor(l: 0, host: at)
-        anchorRate = playbackRate
+        anchorRate = effectiveRate
         isPlaying = true
         startTimer()
     }
@@ -635,7 +769,7 @@ public final class Deck {
             guard let nodeTime = player.lastRenderTime, nodeTime.isHostTimeValid,
                   let playerTime = player.playerTime(forNodeTime: nodeTime), playerTime.sampleTime > 0 else { return }
             setAnchor(l: Double(playerTime.sampleTime), host: nodeTime.hostTime)
-            anchorRate = playbackRate
+            anchorRate = effectiveRate
             anchorFromRenderer = false
         } else if !anchorOnEngineClock {
             let now = mach_absolute_time()

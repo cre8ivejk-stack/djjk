@@ -16,6 +16,8 @@ public struct SavedTrack: Codable, Equatable, Sendable {
     public var mixIn: Double?
     /// 자동 믹스: 이 곡에서 다음 곡으로 넘기기 시작할 곳(초)
     public var mixOut: Double?
+    /// 곡 전체 소리 크기(LUFS). 곡마다 소리 크기 자동 맞추기에 쓴다
+    public var loudness: Double?
 
     public init() {}
 

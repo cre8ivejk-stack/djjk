@@ -13,12 +13,38 @@ public final class Mixer {
     /// -1 = 덱 A만, 0 = 둘 다 크게, +1 = 덱 B만
     public var crossfader: Float = 0 { didSet { apply() } }
 
+    /// 곡마다 소리 크기 자동 맞추기(두 덱 함께). 앱을 다시 켜도 기억한다
+    public var autoGainOn: Bool {
+        didSet {
+            deckA.autoGainOn = autoGainOn
+            deckB.autoGainOn = autoGainOn
+            UserDefaults.standard.set(autoGainOn, forKey: Self.autoGainKey)
+        }
+    }
+    /// 소리 깨짐 막기(마스터 리미터). 앱을 다시 켜도 기억한다
+    public var limiterOn: Bool {
+        didSet {
+            AudioEngine.shared.setLimiter(on: limiterOn)
+            UserDefaults.standard.set(limiterOn, forKey: Self.limiterKey)
+        }
+    }
+    private static let autoGainKey = "autoGainOn", limiterKey = "limiterOn"
+
+    /// 모든 소리가 모이는 곳의 크기 막대(리미터 앞). 1 을 넘으면 리미터가 눌러 준 것
+    public var masterMeter: LevelMeter { AudioEngine.shared.masterMeter }
+
     /// memory 를 주면 두 덱이 곡별 BPM·큐·핫큐·루프를 저장하고 되살린다
     public init(memory: TrackMemory? = nil) {
         self.deckA = Deck(name: "A")
         self.deckB = Deck(name: "B")
         deckA.memory = memory
         deckB.memory = memory
+        let d = UserDefaults.standard
+        autoGainOn = d.object(forKey: Self.autoGainKey) as? Bool ?? true
+        limiterOn = d.object(forKey: Self.limiterKey) as? Bool ?? true
+        deckA.autoGainOn = autoGainOn
+        deckB.autoGainOn = autoGainOn
+        AudioEngine.shared.setLimiter(on: limiterOn)
         apply()
         deckA.onTempoInputsChanged = { [weak self] in self?.tempoInputsChanged(self?.deckA) }
         deckB.onTempoInputsChanged = { [weak self] in self?.tempoInputsChanged(self?.deckB) }

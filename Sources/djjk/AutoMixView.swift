@@ -21,7 +21,7 @@ struct AutoMixView: View {
                       : "대기열의 곡을 차례로 쉬는 덱에 올려, 박을 맞춰 자연스럽게 넘겨요")
 
                 DJChoiceMenu(label: "겹치기 \(Int(autoMix.transitionBeats))박",
-                             help: "박을 맞춰 넘길 때 두 곡이 겹치는 길이예요. BPM 이 다르면 그 전 32박 동안 지금 곡 빠르기를 다음 곡 쪽으로 천천히 옮겨요. 차이가 16% 넘으면 마디 끝에서 짧게 바꿔 넣고, BPM 을 모르면 약 6초 동안 볼륨만 넘겨요") {
+                             help: "박을 맞춰 넘길 때 두 곡이 겹치는 길이예요. BPM 이 다르면 그 전 32박 동안 지금 곡 빠르기를 다음 곡 쪽으로 천천히 옮겨요. 차이가 커서 박을 못 맞추면 'BPM 차이 클 때'에서 고른 효과로 넘기고, BPM 을 모르면 약 6초 동안 볼륨만 넘겨요") {
                     ForEach(AutoMix.transitionChoices, id: \.self) { b in
                         Button(check(autoMix.transitionBeats == b) + "\(Int(b))박") { autoMix.transitionBeats = b }
                     }
@@ -34,6 +34,23 @@ struct AutoMixView: View {
                             .help(s.help)
                     }
                 }
+
+                DJChoiceMenu(label: "BPM 차이 클 때: \(autoMix.bigGapStyle.rawValue)",
+                             help: "두 곡 빠르기 차이가 커서 박을 맞출 수 없을 때 넘기는 효과예요.\n"
+                                + AutoMix.BigGapStyle.allCases.map { "\($0.rawValue): \($0.help)" }.joined(separator: "\n")) {
+                    ForEach(AutoMix.BigGapStyle.allCases) { s in
+                        Button(check(autoMix.bigGapStyle == s) + s.rawValue) { autoMix.bigGapStyle = s }
+                            .help(s.help)
+                    }
+                }
+
+                Button(autoMix.widerBeatMatch ? "박 맞춤 30%까지" : "박 맞춤 16%까지") {
+                    autoMix.widerBeatMatch.toggle()
+                }
+                .buttonStyle(DJButtonStyle(isOn: autoMix.widerBeatMatch, tint: Theme.text, small: true))
+                .help(autoMix.widerBeatMatch
+                      ? "BPM 차이가 16~30% 인 곡도 두 곡이 빠르기를 반씩 나눠 옮겨 박을 맞춰 섞어요. 그보다 크면 'BPM 차이 클 때' 효과로 넘겨요. 누르면 16% 까지만 박을 맞춰요"
+                      : "BPM 차이가 16% 넘으면 'BPM 차이 클 때' 효과로 넘겨요. 누르면 30% 까지 박을 맞춰 섞어요")
 
                 DJChoiceMenu(label: "곡 끝 판단: \(autoMix.silence.rawValue)",
                              help: "곡 끝의 조용한 부분을 어디부터 끝으로 볼지예요. 페이드아웃이 긴 곡은 '작은 소리도 끝으로'를 고르면 더 일찍 넘겨요") {

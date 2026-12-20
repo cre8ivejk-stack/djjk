@@ -78,7 +78,8 @@ public final class Sampler {
         if connectAudio {
             let engine = AudioEngine.shared.engine
             engine.attach(samplerMixer)
-            engine.connect(samplerMixer, to: engine.mainMixerNode, format: Self.format)
+            // 덱과 함께 모음 버스로(소리 깨짐 막기를 함께 거치게)
+            engine.connect(samplerMixer, to: AudioEngine.shared.masterBus, format: Self.format)
             for (i, p) in players.enumerated() {
                 engine.attach(p)
                 engine.connect(p, to: samplerMixer, format: Self.format)

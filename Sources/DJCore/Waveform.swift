@@ -9,6 +9,8 @@ public struct Waveform: Sendable, Equatable {
     public let lows: [Float]
     public let mids: [Float]
     public let highs: [Float]
+    /// 곡 전체의 소리 크기(LUFS, 사람 귀에 들리는 크기). 너무 조용하거나 모르면 nil
+    public let loudness: Double?
 
     /// 한 구간의 갈래별 크기
     public struct Bands: Sendable, Equatable {
@@ -18,12 +20,13 @@ public struct Waveform: Sendable, Equatable {
     }
 
     public init(peaks: [Float], peaksPerSecond: Double,
-                lows: [Float] = [], mids: [Float] = [], highs: [Float] = []) {
+                lows: [Float] = [], mids: [Float] = [], highs: [Float] = [], loudness: Double? = nil) {
         self.peaks = peaks
         self.peaksPerSecond = peaksPerSecond
         self.lows = lows
         self.mids = mids
         self.highs = highs
+        self.loudness = loudness
     }
 
     public var duration: Double { Double(peaks.count) / peaksPerSecond }
@@ -85,6 +88,14 @@ public struct Waveform: Sendable, Equatable {
         var current: Float = 0, cLow: Float = 0, cMid: Float = 0, cHigh: Float = 0
         var count = 0
         let invChannels = 1 / Float(max(1, channels))
+        // 소리 크기(LUFS): 앞 두 채널을 귀 특성(K 가중)으로 거른 뒤 0.1초마다 제곱 평균을 모은다
+        let loudChannels = min(channels, 2)
+        var kShelf = (0..<loudChannels).map { _ in Biquad.highShelf(f0: 1681.97, gainDB: 4, q: 0.7071752, sampleRate: sampleRate) }
+        var kHigh = (0..<loudChannels).map { _ in Biquad.highPass(f0: 38.13547, q: 0.5003270, sampleRate: sampleRate) }
+        let framesPerBlock = max(1, Int(sampleRate / 10))
+        var blockSum = 0.0, blockCount = 0
+        var blocks: [Double] = []
+        blocks.reserveCapacity(Int(Double(file.length) / Double(framesPerBlock)) + 1)
 
         while file.framePosition < file.length {
             try file.read(into: buffer, frameCount: chunk)
@@ -99,6 +110,15 @@ public struct Waveform: Sendable, Equatable {
                     sum += x
                     let s = abs(x)
                     if s > v { v = s }
+                }
+                for c in 0..<loudChannels {
+                    let y = kHigh[c].process(kShelf[c].process(Double(data[c][f])))
+                    blockSum += y * y
+                }
+                blockCount += 1
+                if blockCount == framesPerBlock {
+                    blocks.append(blockSum / Double(framesPerBlock))
+                    blockSum = 0; blockCount = 0
                 }
                 let x = sum * invChannels
                 l1 += aLow * (x - l1); l2 += aLow * (l1 - l2)
@@ -133,6 +153,63 @@ public struct Waveform: Sendable, Equatable {
             }
         }
         return Waveform(peaks: peaks, peaksPerSecond: sampleRate / Double(framesPerPeak),
-                        lows: lows, mids: mids, highs: highs)
+                        lows: lows, mids: mids, highs: highs, loudness: gatedLoudness(blocks))
+    }
+
+    /// 0.1초 조각들의 제곱 평균으로 곡 전체 소리 크기(LUFS)를 낸다(ITU BS.1770 방식을 줄인 것):
+    /// 0.4초 칸(0.1초씩 밀며)마다 크기를 재서, 아주 조용한 칸(-70 LUFS 아래)과
+    /// 평균보다 10 LU 넘게 조용한 칸은 빼고 평균한다. 너무 조용하면 nil.
+    static func gatedLoudness(_ sub: [Double]) -> Double? {
+        guard !sub.isEmpty else { return nil }
+        var z: [Double] = []
+        if sub.count < 4 {
+            z = [sub.reduce(0, +) / Double(sub.count)]
+        } else {
+            z.reserveCapacity(sub.count - 3)
+            var run = sub[0] + sub[1] + sub[2]
+            for i in 3..<sub.count {
+                run += sub[i]
+                z.append(run / 4)
+                run -= sub[i - 3]
+            }
+        }
+        func lufs(_ p: Double) -> Double { -0.691 + 10 * log10(max(p, 1e-12)) }
+        let abs = z.filter { lufs($0) > -70 }
+        guard !abs.isEmpty else { return nil }
+        let rel = lufs(abs.reduce(0, +) / Double(abs.count)) - 10
+        let kept = abs.filter { lufs($0) > rel }
+        guard !kept.isEmpty else { return nil }
+        return lufs(kept.reduce(0, +) / Double(kept.count))
+    }
+}
+
+/// 두 단 IIR 필터 하나(소리 크기 재기의 귀 특성 거르기용)
+struct Biquad {
+    var b0, b1, b2, a1, a2: Double
+    var z1 = 0.0, z2 = 0.0
+
+    mutating func process(_ x: Double) -> Double {
+        let y = b0 * x + z1
+        z1 = b1 * x - a1 * y + z2
+        z2 = b2 * x - a2 * y
+        return y
+    }
+
+    static func highShelf(f0: Double, gainDB: Double, q: Double, sampleRate: Double) -> Biquad {
+        let a = pow(10, gainDB / 40), w = 2 * Double.pi * f0 / sampleRate
+        let cw = cos(w), alpha = sin(w) / (2 * q), sa = 2 * sqrt(a) * alpha
+        let a0 = (a + 1) - (a - 1) * cw + sa
+        return Biquad(b0: a * ((a + 1) + (a - 1) * cw + sa) / a0,
+                      b1: -2 * a * ((a - 1) + (a + 1) * cw) / a0,
+                      b2: a * ((a + 1) + (a - 1) * cw - sa) / a0,
+                      a1: 2 * ((a - 1) - (a + 1) * cw) / a0,
+                      a2: ((a + 1) - (a - 1) * cw - sa) / a0)
+    }
+
+    static func highPass(f0: Double, q: Double, sampleRate: Double) -> Biquad {
+        let w = 2 * Double.pi * f0 / sampleRate
+        let cw = cos(w), alpha = sin(w) / (2 * q), a0 = 1 + alpha
+        return Biquad(b0: (1 + cw) / 2 / a0, b1: -(1 + cw) / a0, b2: (1 + cw) / 2 / a0,
+                      a1: -2 * cw / a0, a2: (1 - alpha) / a0)
     }
 }
