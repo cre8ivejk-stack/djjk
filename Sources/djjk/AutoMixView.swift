@@ -21,7 +21,7 @@ struct AutoMixView: View {
                       : "대기열의 곡을 차례로 쉬는 덱에 올려, 박을 맞춰 자연스럽게 넘겨요")
 
                 DJChoiceMenu(label: "겹치기 \(Int(autoMix.transitionBeats))박",
-                             help: "박을 맞춰 넘길 때 두 곡이 겹치는 길이예요. BPM 을 모르거나 차이가 크면 약 6초 동안 볼륨만 넘겨요") {
+                             help: "박을 맞춰 넘길 때 두 곡이 겹치는 길이예요. BPM 이 다르면 그 전 32박 동안 지금 곡 빠르기를 다음 곡 쪽으로 천천히 옮겨요. 차이가 16% 넘으면 마디 끝에서 짧게 바꿔 넣고, BPM 을 모르면 약 6초 동안 볼륨만 넘겨요") {
                     ForEach(AutoMix.transitionChoices, id: \.self) { b in
                         Button(check(autoMix.transitionBeats == b) + "\(Int(b))박") { autoMix.transitionBeats = b }
                     }

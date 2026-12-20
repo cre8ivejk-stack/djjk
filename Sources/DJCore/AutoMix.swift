@@ -4,7 +4,9 @@ import Observation
 /// 자동 믹스(C안): 대기열의 곡을 차례로 쉬는 덱에 미리 올려 두고,
 /// 지금 곡의 소리가 끝나기 정한 박 수만큼 앞(또는 곡마다 찍어 둔 "나갈 곳")에서 싱크로 템포·박을 맞춰 다음 곡을 틀고,
 /// 그 박 수 동안 크로스페이더를 옮기며 고른 방식대로 EQ 를 바꿔 넘긴다.
-/// 두 곡의 BPM 을 모르거나 차이가 너무 크면 박 맞추기 없이 짧게(약 6초) 볼륨만 넘긴다.
+/// 두 곡의 BPM 이 다르면(16% 안쪽) 넘기기 전 32박 동안 지금 곡 템포를 다음 곡 원래 템포로 천천히 옮겨(템포 다리),
+/// 다음 곡은 제 빠르기 그대로 박을 맞춰 들어온다. 차이가 더 크면 마디 끝에서 짧게(2박) 바꿔 넣고,
+/// BPM 을 모르면 박 맞추기 없이 약 6초 동안 볼륨만 넘긴다.
 /// 더해서: 대기열을 BPM 가까운 순서로 정렬, 넘기는 방식·끝 무음 기준 고르기, 곡마다 믹스 들어올 곳·나갈 곳 저장.
 @MainActor
 @Observable
@@ -79,9 +81,13 @@ public final class AutoMix {
     /// 믹스 지점을 바꾸면 화면이 다시 그리도록 올리는 숫자
     public private(set) var pointsVersion = 0
 
-    /// 박 맞추기를 포기하는 템포 차이(%)
-    public static let maxSyncPercent = 10.0
-    /// 박을 못 맞출 때 넘기는 길이(초, 곡 시간)
+    /// 박을 맞춰 넘기는 템포 차이(%)의 한도. 이보다 크면 마디 끝에서 짧게 바꿔 넣는다
+    public static let maxSyncPercent = 16.0
+    /// 템포 다리: 넘기기 이만큼(박) 앞부터 나가는 곡 템포를 다음 곡 쪽으로 천천히 옮긴다
+    public static let bridgeBeats = 32.0
+    /// 짧게 바꿔 넣기: 나가는 곡이 사라지는 길이(박)
+    public static let cutBeats = 2.0
+    /// BPM 을 몰라 볼륨으로만 넘길 때의 길이(초, 곡 시간)
     public static let plainFadeSeconds = 6.0
 
     @ObservationIgnored private let mixer: Mixer
@@ -90,6 +96,17 @@ public final class AutoMix {
     @ObservationIgnored private var timer: Timer?
     /// 넘기는 중의 기록
     @ObservationIgnored private var mix: MixState?
+    /// 템포 다리 진행 기록(넘기기 전 나가는 곡 템포를 옮기는 중)
+    @ObservationIgnored private var bridge: BridgeState?
+
+    private struct BridgeState {
+        let deck: Deck
+        let startPos: Double          // 옮기기 시작한 곳(곡 시간)
+        let startPercent: Double
+        var lastSet: Double
+        /// 사용자가 템포를 직접 움직이면 이번 넘기기에서는 더 옮기지 않는다
+        var cancelled = false
+    }
 
     private struct MixState {
         let from: Deck
@@ -99,6 +116,7 @@ public final class AutoMix {
         let beginPos: Double          // 나가는 곡의 넘기기 시작 위치(곡 시간)
         let length: Double            // 넘기는 길이(나가는 곡 시간)
         let style: Style
+        let kind: Plan.Kind
         let fromLow: Float
         let toLow: Float
         let fromHigh: Float
@@ -264,6 +282,7 @@ public final class AutoMix {
             m.to.isSyncOn = false     // 들어오던 덱이 싱크 켠 채 남지 않게
             mix = nil
         }
+        bridge = nil
         preparedURL = nil
         timer?.invalidate()
         timer = nil
@@ -374,11 +393,53 @@ public final class AutoMix {
         }
         guard to.isLoaded else { return }
         let plan = currentPlan(from: from, to: to)
-        // 박을 맞출 때는 내려박 0.1초 남짓 전에 시작 준비(싱크가 0.06초 뒤 시각에 맞춰 튼다)
-        let lead = 0.1 * from.playbackRate
+        // 박을 맞출 때는 내려박 0.1초 남짓 전에 시작 준비(싱크가 0.06초 뒤 시각에 맞춰 튼다).
+        // 짧게 바꿔 넣을 때는 재생이 0.06초 뒤 시작하므로 그만큼 앞에서.
+        let lead = (plan.kind == .cut ? Mixer.alignLead : 0.1) * from.playbackRate
         if from.currentTime >= plan.mixStart - lead {
             beginMix(from: from, to: to, at: plan.mixStart)
+        } else {
+            advanceBridge(from: from, plan: plan)
         }
+    }
+
+    /// 템포 다리: 넘기기 전 bridgeBeats 동안 나가는 곡 템포를 다음 곡 템포 쪽으로 곧게 옮긴다.
+    /// 넘기기 시작할 때 두 곡 템포가 같아져서, 들어오는 곡은 제 빠르기(0%) 그대로 박을 맞춰 들어온다.
+    private func advanceBridge(from: Deck, plan: Plan) {
+        if let b = bridge, b.deck !== from { bridge = nil }
+        guard plan.kind == .beatMatch, let target = plan.bridgeTargetPercent, let bStart = plan.bridgeStart,
+              from.currentTime >= bStart else { return }
+        if var b = bridge {
+            if b.cancelled { return }
+            if abs(from.tempoPercent - b.lastSet) > 0.05 {
+                // 사용자가 템포를 직접 움직였다 → 이번에는 더 옮기지 않는다
+                b.cancelled = true
+                bridge = b
+                return
+            }
+        } else {
+            guard abs(target - from.tempoPercent) > 0.05 else { return }
+            bridge = BridgeState(deck: from, startPos: from.currentTime, startPercent: from.tempoPercent,
+                                 lastSet: from.tempoPercent)
+            if let tb = mixer.other(from).bpm {
+                status = String(format: "다음 곡 빠르기(%.1f BPM)로 천천히 맞추는 중", tb)
+            }
+        }
+        guard var b = bridge else { return }
+        let span = plan.mixStart - b.startPos
+        let p = span > 0.01 ? min(max((from.currentTime - b.startPos) / span, 0), 1) : 1
+        let pct = AutoMix.bridgeTempo(progress: p, from: b.startPercent, to: target)
+        setTempoWidening(from, pct)
+        b.lastSet = from.tempoPercent
+        bridge = b
+    }
+
+    /// 템포 밀대 범위를 넘으면 범위를 넓힌 뒤 템포를 정한다
+    private func setTempoWidening(_ deck: Deck, _ pct: Double) {
+        if abs(pct) > deck.tempoRange, let wider = Deck.tempoRanges.first(where: { $0 >= abs(pct) }) {
+            deck.tempoRange = wider
+        }
+        mixer.setTempo(deck, percent: pct)
     }
 
     private func beginMix(from: Deck, to: Deck, at mixStart: Double) {
@@ -388,10 +449,18 @@ public final class AutoMix {
         let style = self.style
         let fromLow = from.eqLow, toLow = to.eqLow, fromHigh = from.eqHigh
         let synced = plan.synced && from.isPlaying
+        let kind: Plan.Kind = synced ? .beatMatch : (plan.kind == .cut && from.isPlaying ? .cut : .fade)
+        // 템포 다리를 건넜으면 나가는 곡 템포를 목표에 딱 맞춘다(사용자가 직접 움직였으면 그대로)
+        if synced, let target = plan.bridgeTargetPercent, bridge?.cancelled != true,
+           abs(target - from.tempoPercent) > 0.001 {
+            setTempoWidening(from, target)
+        }
+        bridge = nil
         // 들어오는 곡은 시작점에 세우고(저음 바꿔 끼기면 저음을 끈 채) 시작
         to.releaseLoop()     // 걸린 루프만 풀고 그 곡에 저장된 루프는 남긴다
-        to.seek(to: AutoMix.entryPoint(of: to, beatMatched: synced, mixIn: to.fileURL.flatMap { mixIn(for: $0) }))
-        if style != .crossfaderOnly { to.eqLow = Deck.eqRange.lowerBound }
+        to.seek(to: AutoMix.entryPoint(of: to, beatMatched: kind != .fade, mixIn: to.fileURL.flatMap { mixIn(for: $0) }))
+        if style != .crossfaderOnly && kind == .beatMatch { to.eqLow = Deck.eqRange.lowerBound }
+        if kind == .cut { from.eqLow = Deck.eqRange.lowerBound }   // 바꿔 넣는 순간 나가는 곡 저음을 뺀다
         if synced {
             to.isSyncOn = false
             mixer.toggleSync(to)          // 템포를 맞추고(못 맞추면 그냥 꺼진 채)
@@ -405,11 +474,12 @@ public final class AutoMix {
         let remaining = max(0.5, plan.soundEnd - beginPos)
         let length = from.isPlaying ? min(plan.length, max(remaining, 1)) : 0
         mix = MixState(from: from, to: to, fromSide: side(of: from), startCrossfader: mixer.crossfader,
-                       beginPos: beginPos, length: length, style: style,
+                       beginPos: beginPos, length: length, style: style, kind: kind,
                        fromLow: fromLow, toLow: toLow, fromHigh: fromHigh,
                        lastSetCrossfader: mixer.crossfader)
         phase = .mixing(progress: 0)
-        status = (isBeatMatched ? "박을 맞춰 넘기는 중" : "볼륨으로 넘기는 중") + ": \(item.title)"
+        let how = isBeatMatched ? "박을 맞춰 넘기는 중" : (kind == .cut ? "마디 끝에서 바꿔 넣는 중" : "볼륨으로 넘기는 중")
+        status = how + ": \(item.title)"
         advanceMix()
     }
 
@@ -433,15 +503,17 @@ public final class AutoMix {
         p = min(max(p, m.lastProgress), 1)      // 루프 등으로 위치가 뒤로 가도 거꾸로 가지 않게
         m.lastProgress = p
 
-        let x = AutoMix.crossfader(progress: p, from: m.startCrossfader, toSide: -m.fromSide)
+        let x = m.kind == .cut
+            ? AutoMix.cutCrossfader(progress: p, toSide: -m.fromSide)
+            : AutoMix.crossfader(progress: p, from: m.startCrossfader, toSide: -m.fromSide)
         mixer.crossfader = x
         m.lastSetCrossfader = mixer.crossfader
         // 고음 먼저 걷기: 앞 절반 동안 나가는 곡 고음을 원래 값에서 꺼짐까지 곧게 내린다
-        if m.style == .highsFirst && !m.swapped {
+        if m.kind == .beatMatch && m.style == .highsFirst && !m.swapped {
             m.from.eqHigh = AutoMix.highsFirstLevel(progress: p, from: m.fromHigh)
         }
         // 저음 바꿔 끼기: 절반에서 들어오는 곡 저음을 살리고 나가는 곡 저음을 끈다
-        if m.style != .crossfaderOnly && p >= 0.5 && !m.swapped {
+        if m.kind == .beatMatch && m.style != .crossfaderOnly && p >= 0.5 && !m.swapped {
             m.to.eqLow = m.toLow
             m.from.eqLow = Deck.eqRange.lowerBound
             m.swapped = true
@@ -472,40 +544,78 @@ public final class AutoMix {
     // MARK: 계산(시험용으로 공개)
 
     public struct Plan: Equatable {
+        /// 넘기는 방식
+        public enum Kind: Equatable, Sendable {
+            /// 박을 맞춰 겹쳐 넘김(템포가 다르면 그 전에 템포 다리로 맞춤)
+            case beatMatch
+            /// 템포 차이가 커서 마디 끝에서 짧게 바꿔 넣음
+            case cut
+            /// BPM 을 몰라 볼륨으로만 넘김
+            case fade
+        }
         /// 나가는 곡에서 넘기기를 시작할 위치(곡 시간)
         public var mixStart: Double
         /// 넘기는 길이(나가는 곡 시간)
         public var length: Double
         /// 나가는 곡의 소리가 끝나는 곳
         public var soundEnd: Double
+        public var kind: Kind
+        /// 템포 다리를 시작할 곳(나가는 곡 시간). 옮길 템포가 없으면 nil
+        public var bridgeStart: Double? = nil
+        /// 템포 다리 끝에서 나가는 곡이 가질 템포(%) — 다음 곡의 원래 BPM 과 같아지는 값
+        public var bridgeTargetPercent: Double? = nil
         /// 박을 맞춰 넘기는지
-        public var synced: Bool
+        public var synced: Bool { kind == .beatMatch }
     }
 
-    /// 넘길 계획: 소리 끝에서 넘기는 길이만큼 앞, 박을 맞출 때는 그 앞의 마디(4박) 머리로 당긴다.
+    /// 넘길 계획.
+    /// - 템포 차이 maxSyncPercent 안쪽: 소리 끝에서 넘기는 길이만큼 앞의 마디(4박) 머리에서 박을 맞춰 넘긴다.
+    ///   그 앞 bridgeBeats 박 동안 나가는 곡 템포를 다음 곡 원래 BPM 쪽으로 옮긴다(템포 다리).
+    /// - 그보다 크면: 소리 끝 가까운 마디 머리에서 다음 곡을 바로 넣고 나가는 곡은 cutBeats 박 안에 뺀다.
+    /// - BPM 을 모르면: plainFadeSeconds 동안 볼륨으로 넘긴다.
     /// 곡에 "나갈 곳"(mixOut)을 찍어 두었으면 거기서 시작하고, 길이는 소리 끝까지 남은 만큼으로 줄인다.
     public static func plan(from: Deck, to: Deck, beats: Double,
                             silenceLevel: Float = Silence.normal.level, mixOut: Double? = nil) -> Plan {
         let end = soundEnd(waveform: from.waveform, duration: from.duration, silenceLevel: silenceLevel)
-        var synced = false
-        if let fBPM = from.currentBPM, let tBPM = to.bpm,
-           let p = Mixer.syncTempoPercent(followerBPM: tBPM, leaderCurrentBPM: fBPM), abs(p) <= maxSyncPercent {
-            synced = true
-        }
         let out = mixOut.flatMap { $0 >= 0 && $0 < end - 1 ? $0 : nil }
-        if synced, let g = from.beatGrid {
-            let full = beats * g.beatLength
-            if let out {
-                return Plan(mixStart: out, length: min(full, end - out), soundEnd: end, synced: true)
+        if let g = from.beatGrid, let fBPM = from.currentBPM, let tBPM = to.bpm, to.beatGrid != nil,
+           let gap = Mixer.syncTempoPercent(followerBPM: tBPM, leaderCurrentBPM: fBPM) {
+            if abs(gap) <= maxSyncPercent {
+                let full = beats * g.beatLength
+                var plan = out.map { Plan(mixStart: $0, length: min(full, end - $0), soundEnd: end, kind: .beatMatch) }
+                    ?? Plan(mixStart: downbeat(atOrBefore: max(0, end - full), grid: g),
+                            length: full, soundEnd: end, kind: .beatMatch)
+                // 나가는 곡이 다음 곡 원래 BPM(반·두 배면 가까운 쪽)에 닿는 템포
+                if let target = Mixer.syncTempoPercent(followerBPM: g.bpm, leaderCurrentBPM: tBPM) {
+                    plan.bridgeTargetPercent = target
+                    plan.bridgeStart = max(0, plan.mixStart - bridgeBeats * g.beatLength)
+                }
+                return plan
             }
-            return Plan(mixStart: downbeat(atOrBefore: max(0, end - full), grid: g),
-                        length: full, soundEnd: end, synced: true)
+            let cut = cutBeats * g.beatLength
+            if let out {
+                return Plan(mixStart: out, length: min(cut, end - out), soundEnd: end, kind: .cut)
+            }
+            let start = downbeat(atOrBefore: max(0, end - cut), grid: g)
+            return Plan(mixStart: start, length: max(0.2, min(cut, end - start)), soundEnd: end, kind: .cut)
         }
         if let out {
-            return Plan(mixStart: out, length: min(plainFadeSeconds, end - out), soundEnd: end, synced: false)
+            return Plan(mixStart: out, length: min(plainFadeSeconds, end - out), soundEnd: end, kind: .fade)
         }
         let length = min(plainFadeSeconds, max(1, end / 4))
-        return Plan(mixStart: max(0, end - length), length: length, soundEnd: end, synced: false)
+        return Plan(mixStart: max(0, end - length), length: length, soundEnd: end, kind: .fade)
+    }
+
+    /// 템포 다리 진행에 따른 템포(%): 시작 값에서 목표까지 곧게
+    public static func bridgeTempo(progress p: Double, from start: Double, to target: Double) -> Double {
+        let q = min(max(p, 0), 1)
+        return start + (target - start) * q
+    }
+
+    /// 짧게 바꿔 넣기의 크로스페이더: 시작하자마자 가운데(들어오는 곡 제 소리)로, 끝까지 들어오는 쪽 끝으로.
+    /// 나가는 곡은 그동안 부드럽게(코사인 곡선) 사라진다.
+    public static func cutCrossfader(progress p: Double, toSide: Float) -> Float {
+        toSide * Float(min(max(p, 0), 1))
     }
 
     /// 들어오는 곡의 시작점: "들어올 곳"을 찍어 두었으면 거기, 아니면 큐, 아니면 첫 박(박을 맞출 때) 또는 소리가 처음 나는 곳

@@ -46,10 +46,11 @@ import Testing
         try await wait({ a.beatGrid != nil && b.beatGrid != nil && a.waveform != nil }, seconds: 10)
         a.seek(to: 6)                                    // 시험을 빨리 끝내려고 뒤로 감기
 
-        var sawMatched = false, sawBassKilled = false
+        var sawMatched = false, sawBassKilled = false, sawBridge = false
         var beatGapMs: Double?
         let end = Date().addingTimeInterval(12)
         while Date() < end, auto.currentDeck !== b {
+            if auto.phase == .playing, a.tempoPercent < -0.5 { sawBridge = true }   // 템포 다리: 128 → 124 쪽으로
             if case .mixing(let p) = auto.phase {
                 if auto.isBeatMatched { sawMatched = true }
                 if b.eqLow <= Deck.eqRange.lowerBound { sawBassKilled = true }
@@ -63,6 +64,7 @@ import Testing
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(sawMatched, "박을 맞춰 넘겨야 함")
+        #expect(sawBridge, "넘기기 전에 나가는 곡 템포를 다음 곡 쪽으로 옮겨야 함")
         print("자동 믹스 박 차이(ms):", beatGapMs ?? -1)
         #expect((beatGapMs ?? 999) < 25, "넘기는 동안 박 차이 \(beatGapMs ?? -1)ms")
         #expect(sawBassKilled, "들어오는 곡 저음을 처음엔 꺼야 함")
@@ -71,13 +73,24 @@ import Testing
         #expect(mixer.crossfader == 1)
         #expect(a.eqLow == 0 && b.eqLow == 0)            // 저음은 제자리로
         #expect(!a.isSyncOn && !b.isSyncOn)
-        #expect(abs((b.currentBPM ?? 0) - 128) < 0.1)     // 들어온 곡은 맞춘 템포 그대로
+        // 들어온 곡은 제 빠르기(원래 BPM) 그대로, 나간 덱은 0% 로
+        #expect(abs(b.tempoPercent) < 0.2, "들어온 곡 템포 \(b.tempoPercent)%")
+        #expect(abs((b.currentBPM ?? 0) - (b.bpm ?? -1)) < 0.3)
+        #expect(a.tempoPercent == 0)
         #expect(auto.queue.isEmpty && auto.phase == .playing)
         auto.stop()
         a.stop(); b.stop()
     }
 
-    @Test func BPM_차이가_크면_볼륨만_넘기고_손대면_멈춤() async throws {
+    @Test func 템포_다리_계산() {
+        #expect(AutoMix.bridgeTempo(progress: 0, from: 0, to: -4) == 0)
+        #expect(AutoMix.bridgeTempo(progress: 0.5, from: 0, to: -4) == -2)
+        #expect(AutoMix.bridgeTempo(progress: 1.5, from: 0, to: -4) == -4)
+        #expect(AutoMix.cutCrossfader(progress: 0, toSide: 1) == 0)     // 바로 들어오는 곡 제 소리
+        #expect(AutoMix.cutCrossfader(progress: 1, toSide: -1) == -1)
+    }
+
+    @Test func BPM_차이가_크면_마디_끝에서_짧게_바꿔_넣고_손대면_멈춤() async throws {
         let mixer = Mixer()
         let a = mixer.deckA, b = mixer.deckB
         a.volume = 0; b.volume = 0
@@ -87,11 +100,19 @@ import Testing
         auto.add([.init(url: one, title: "하나", artist: ""), .init(url: two, title: "둘", artist: "")])
         auto.start()
         try await wait({ a.beatGrid != nil && b.beatGrid != nil && a.waveform != nil }, seconds: 10)
-        #expect(!AutoMix.plan(from: a, to: b, beats: 16).synced)
+        let plan = AutoMix.plan(from: a, to: b, beats: 16)
+        #expect(!plan.synced && plan.kind == .cut)
+        #expect(plan.length < 1.0, "나가는 곡은 2박(약 0.94초) 안에 빠짐: \(plan.length)")
+        if let g = a.beatGrid {
+            var ph = g.phase(at: plan.mixStart); ph -= ph.rounded()
+            #expect(abs(ph) < 0.01, "바꿔 넣는 곳은 박 위")
+        }
         a.seek(to: 5)
         try await wait({ if case .mixing(let p) = auto.phase { return p > 0.1 }; return false }, seconds: 8)
         #expect(!auto.isBeatMatched)
-        #expect(b.isPlaying && b.tempoPercent == 0)
+        #expect(b.isPlaying && b.tempoPercent == 0 && a.tempoPercent == 0)   // 템포는 건드리지 않음
+        #expect(a.eqLow == Deck.eqRange.lowerBound, "나가는 곡 저음을 뺌")
+        #expect(b.eqLow == 0, "들어오는 곡 저음은 그대로")
         // 손으로 크로스페이더를 옮기면 멈추고 저음은 되돌림
         mixer.crossfader = -0.9
         auto.tick()
