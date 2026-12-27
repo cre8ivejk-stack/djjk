@@ -14,5 +14,5 @@
 - 덱 B·믹서·BPM·싱크·핫큐·루프·유튜브 탭은 자리만 있고 다음 단계에서 들어간다.
 
 ## 개발
-- 앱 만들기: `scripts/build-app.sh` → `build/djjk.app`
+- 앱 만들기: `scripts/build-app.sh` → `build/app.noindex/라노DJ.app`
 - 시험: `scripts/test.sh`
